@@ -23,7 +23,8 @@ estados, com permissão por papel (RBAC), guardas de transição e trilha de aud
 
 ## 1. Como rodar
 
-Requisitos: **Node 22+**. Docker é opcional.
+Requisitos: **Node 22+** (ou Docker, veja abaixo). API e front rodam separados, cada um no seu terminal.
+Monitoramento de erros com GlitchTip e painel de testes de falha: [seção 8](#8-resiliência-e-monitoramento-de-erros-glitchtip).
 
 ### API
 
@@ -39,7 +40,7 @@ O banco é escolhido pela variável `DATABASE_URL`:
 | `DATABASE_URL` | Banco usado |
 |---|---|
 | `postgresql://USUARIO:SENHA@10.102.55.11:5432/postgres?schema=SEU_RA` | PostgreSQL do laboratório, no schema indicado (mesmo formato do Prisma) |
-| `postgresql://delivery:delivery@localhost:5432/delivery?schema=delivery` | PostgreSQL do `docker compose up -d` (arquivo na raiz) |
+| `postgresql://delivery:delivery@localhost:5432/delivery?schema=delivery` | PostgreSQL do `docker compose` do `ppw_server` |
 | *(não definida)* | PGlite gravando em `ppw_server/data/pglite`. Não precisa instalar nada |
 
 Na subida, a API cria o schema (se não existir), aplica as migrações de `ppw_server/database/migrations/*.sql`
@@ -56,6 +57,39 @@ npm run dev               # http://localhost:3000  (/api/* é repassado para a p
 
 Não existe tela de login: o **seletor de perfil** no topo escolhe quem você é (Ana – atendente,
 Carlos – cozinha, Edu/Bia – entregadores, Gabi – gerente). Troque de perfil para ver os botões mudarem.
+
+### Com Docker (opcional)
+
+Cada projeto tem o seu `docker-compose.yml` e sobe sozinho, sem depender de Node instalado.
+Suba a API primeiro, porque o front repassa `/api/*` para a porta 8000 do computador.
+
+```bash
+# Terminal 1: API + PostgreSQL
+cd ppw_server
+docker compose up -d --build     # API em http://localhost:8000, banco em localhost:5432
+
+# Terminal 2: Front
+cd ppw_client
+docker compose up -d --build     # http://localhost:3000
+```
+
+| Projeto | Containers | Observações |
+|---|---|---|
+| `ppw_server` | `api` + `postgres` (16-alpine) | A API usa `postgresql://delivery:delivery@postgres:5432/delivery?schema=delivery`. Os dados ficam no volume `pgdata` |
+| `ppw_client` | `web` (Next.js em modo produção) | Chama a API em `http://host.docker.internal:8000`, ou seja, a porta 8000 do computador. Funciona com a API no Docker ou com `npm run start:dev` |
+
+Comandos úteis (rodar dentro da pasta do projeto):
+
+```bash
+docker compose logs -f           # acompanha os logs
+docker compose down              # para os containers
+docker compose down -v           # para e apaga o banco (volume pgdata), só no ppw_server
+docker compose up -d --build     # recompila depois de alterar o código
+```
+
+Também dá para rodar só o PostgreSQL do compose e a API pelo Node:
+`docker compose up -d postgres` dentro de `ppw_server` e, no `.env`,
+`DATABASE_URL="postgresql://delivery:delivery@localhost:5432/delivery?schema=delivery"`.
 
 ### Testes
 
@@ -363,3 +397,120 @@ Os antigos `PATCH /pedidos/:id/status` e `DELETE /pedidos/:id` **foram removidos
 - **SSE em memória:** o barramento (RxJS) vale para uma instância do servidor. Com várias réplicas, ele seria
   trocado por `LISTEN/NOTIFY` do PostgreSQL ou Redis, sem mexer nos casos de uso.
 - O eslint dos dois projetos já estava com erro de configuração antes deste trabalho e não foi alterado.
+
+---
+
+## 8. Resiliência e monitoramento de erros (GlitchTip)
+
+Atividade de error boundaries + APM. O front (`ppw_client`, Next.js App Router) trata falhas em duas camadas e
+envia cada erro, com stack trace, ambiente e contexto, para um **GlitchTip** local (APM open source compatível
+com a API do Sentry), usando o SDK oficial `@sentry/nextjs`.
+
+| Peça | Arquivo |
+|---|---|
+| Infra do GlitchTip (PostgreSQL, Redis, Web, Worker, Migrate) | [infra/glitchtip/docker-compose.yml](infra/glitchtip/docker-compose.yml) |
+| SDK no navegador | [ppw_client/src/instrumentation-client.ts](ppw_client/src/instrumentation-client.ts) |
+| SDK no servidor Node / Edge | [sentry.server.config.ts](ppw_client/src/sentry.server.config.ts) e [sentry.edge.config.ts](ppw_client/src/sentry.edge.config.ts), carregados por [instrumentation.ts](ppw_client/src/instrumentation.ts) (`register` + `onRequestError`) |
+| Build (source maps) | [ppw_client/next.config.ts](ppw_client/next.config.ts) (`withSentryConfig`) |
+| Boundary da rota | [ppw_client/src/app/pedidos/error.tsx](ppw_client/src/app/pedidos/error.tsx) |
+| Boundary raiz | [ppw_client/src/app/global-error.tsx](ppw_client/src/app/global-error.tsx) |
+| Painel de testes | `/pedidos/testes` ([PainelFalhas.tsx](ppw_client/src/components/modules/diagnostico/PainelFalhas.tsx)) |
+
+### 8.1 Subir o GlitchTip (terminal WSL / Linux)
+
+```bash
+cd ~/Documents/ppw2/infra/glitchtip     # no WSL: cd /mnt/c/Users/<usuario>/Documents/ppw2/infra/glitchtip
+docker compose up -d postgres redis      # banco e fila
+docker compose run --rm migrate          # migração inicial do banco do GlitchTip
+docker compose up -d web worker          # painel + processamento dos eventos
+docker compose ps                        # postgres, redis, web e worker "Up"
+```
+
+Painel em **http://localhost:8090**.
+
+**Portas:** o enunciado sugere a 8000, mas ela já é a API Nest, e o front repassa `/api/*` para lá. Por isso o
+GlitchTip fica na **8090**. A 8080 também foi descartada porque costuma estar ocupada por outros servidores de
+desenvolvimento. Para usar outra porta: `GLITCHTIP_PORT=9090 docker compose up -d web worker`. O PostgreSQL e o
+Redis do GlitchTip **não publicam porta** no computador, então não brigam com o PostgreSQL do `ppw_server` (5432).
+A imagem está fixada na versão `6.2.6`, a última que ainda separa os processos `web` e `worker`.
+
+Parar: `docker compose down`. Apagar tudo (conta, projetos, eventos): `docker compose down -v`.
+
+### 8.2 Criar conta, organização e projeto
+
+1. Abra http://localhost:8090 e clique em **Register**. O primeiro usuário vira o administrador.
+2. Crie uma **organização** (ex.: `cozinha-delivery`).
+3. Crie um **projeto** com a plataforma **Next.js** (ex.: `ppw-client`).
+4. Copie a **DSN** em *Settings > Client Keys (DSN)*. Formato: `http://CHAVE@localhost:8090/1`.
+5. (Opcional, para stack trace legível em produção) Em *Profile > Auth Tokens*, crie um token com as permissões
+   `project:read`, `project:write` e `project:releases`.
+
+### 8.3 Configurar e rodar o Next.js
+
+```bash
+cd ~/Documents/ppw2/ppw_client
+cp .env.example .env.local     # cole a DSN em NEXT_PUBLIC_SENTRY_DSN
+npm install                    # já inclui @sentry/nextjs
+```
+
+`.env.local`:
+
+```bash
+NEXT_PUBLIC_SENTRY_DSN="http://CHAVE@localhost:8090/1"
+# Opcionais (upload de source maps no npm run build):
+SENTRY_AUTH_TOKEN="token do passo 5 da seção 8.2"
+SENTRY_URL="http://localhost:8090"
+SENTRY_ORG="cozinha-delivery"
+SENTRY_PROJECT="ppw-client"
+```
+
+A API precisa estar rodando (seção 1). Depois, escolha o ambiente:
+
+```bash
+npm run dev                    # environment = development
+npm run build && npm start     # environment = production (com o token, os source maps vão para o GlitchTip)
+```
+
+Sem `NEXT_PUBLIC_SENTRY_DSN` o SDK fica desligado e o sistema funciona normalmente.
+
+### 8.4 Painel de testes: http://localhost:3000/pedidos/testes
+
+O painel também aparece no menu como **Testes de falha**. Cada botão quebra o sistema de um jeito ligado ao
+tema do delivery:
+
+| # | Botão | O que acontece | Quem trata |
+|---|---|---|---|
+| 1 | **Finalizar pedido** | O formulário lança `throw new Error("Falha ao processar formulário no client")` durante a renderização | `pedidos/error.tsx`. "Tentar novamente" chama `reset()` e o formulário volta |
+| 2 | **Abrir fila da cozinha** | Um Server Component `async` busca os pedidos num banco fora do ar (`ECONNREFUSED`) e lança a exceção antes de renderizar | `onRequestError` no servidor + `pedidos/error.tsx` no navegador (com `digest`) |
+| 2b | **Confirmar no servidor** | Uma Server Action simula o banco abortando a transação | `onRequestError` + `pedidos/error.tsx` |
+| 3 | **Derrubar layout raiz** | Um componente do `app/layout.tsx` quebra, fora de qualquer `error.tsx` | `global-error.tsx` (com `<html>` e `<body>` próprios) |
+
+- **`error.tsx`** (Client Component): envia o erro com `Sentry.captureException(error)` dentro de um `useEffect`.
+  Mostra uma mensagem do tema ("Não conseguimos abrir os pedidos agora… nenhum pagamento foi cobrado em dobro"),
+  o protocolo do evento e o `digest`. O botão chama `router.refresh()` + `reset()`: o `reset()` renderiza o
+  segmento de novo, e o `refresh()` busca outra vez o conteúdo do servidor, o que é necessário nos erros de Server
+  Component. O Next 16.3 também oferece `retry()`, que faz as duas coisas, mas aqui usamos `reset()` porque o
+  enunciado pede.
+- **`global-error.tsx`**: substitui o root layout inteiro. Por isso tem `<html>`/`<body>` e estilos inline, já que
+  o Tailwind do `globals.css` não é carregado. Envia o erro com `level: "fatal"`.
+- Em `npm run dev`, o **overlay de erro do Next** aparece por cima das telas de falha (feche com `Esc`). No
+  `global-error` ele cobre a tela inteira. Para ver e fotografar a tela final, use `npm run build && npm start`.
+
+### 8.5 O que chega no GlitchTip
+
+| Campo | Origem |
+|---|---|
+| Stack trace | Navegador e servidor. Em `development`, legível direto. Em `production`, legível quando o `npm run build` envia os source maps (`SENTRY_AUTH_TOKEN`); sem token, os frames ficam minificados |
+| Ambiente | `environment`: `development` ou `production` (do `NODE_ENV`, ou de `NEXT_PUBLIC_SENTRY_ENVIRONMENT`) |
+| Usuário | Perfil escolhido no topo (`id` + nome, ex.: Gabi) |
+| Tags | `papel` (GERENTE, ATENDENTE…), `cenario` (1-client-render, 2-server-component, 2b-server-action, 3-layout-raiz), `boundary`, `feature`, `origem`, `runtime` (browser/nodejs) e `app` |
+| Contexto extra | `cenario_de_teste` (dados do formulário/pedido), `simulacao` (serviço que caiu), `pedido`, `rota` e `digest` |
+| Release | Commit do git, quando o build envia os source maps |
+
+Um erro de Server Component gera **dois eventos**. O do servidor tem a mensagem e o stack trace reais. O do
+navegador tem a mensagem genérica que o Next mostra ao usuário em produção. Os dois são ligados pelo `digest`.
+
+### 8.6 Evidências
+
+Os prints ficam em [docs/evidencias/](docs/evidencias/): o `error.tsx` em ação, o `global-error.tsx` e o painel
+do GlitchTip com a lista de erros, o stack trace e os metadados.

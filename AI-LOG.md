@@ -89,6 +89,48 @@ A conexão com o laboratório foi testada depois, no Prompt 5.
    pedido, o histórico (autor Gabi, `CRIAR`) e a baixa de estoque (refrigerante 24 → 23).
    **Esse pedido de teste continua no schema `bi3041409`.**
 
+## Prompt 6: tirar o docker-compose da raiz (real, 27/11/2026)
+
+> remova o dockecomposer da raiz e dexie ele rodar cada um singularmente
+
+**O que a IA fez:** apagou o `docker-compose.yml` da raiz (só subia um PostgreSQL opcional) e tirou as menções a
+ele do README e de dois comentários. API e front continuaram rodando separados com `npm`.
+
+## Prompt 7: um docker-compose em cada projeto (real)
+
+> adicioneo dockecomposer em cada um singularmente [...] Depois me de o codigfo para rodar o docker ocmposer e salve ele no readme.md
+
+**O que a IA fez:** criou `Dockerfile`, `.dockerignore` e `docker-compose.yml` em `ppw_server` (API + PostgreSQL)
+e em `ppw_client` (Next em modo produção). O endereço da API no `next.config.ts` passou a vir de `API_URL`,
+porque dentro do container `localhost` é o próprio container. Subiu os dois e conferiu a API, a página e o proxy
+`/api`. Os comandos ficaram no README, seção 1.
+
+## Prompt 8: atividade de resiliência com GlitchTip (real)
+
+> pode implementar tudo, depois me de um prompt para eu passar pro claude do chrome mexer no GlitchTip, a DSN e os prints pra mim baixar
+
+(O enunciado da atividade foi colado na mensagem anterior.)
+
+**O que a IA fez:**
+1. Criou `infra/glitchtip/docker-compose.yml` (PostgreSQL, Redis, Web, Worker, Migrate). Colocou o web na 8090,
+   porque a 8000 é a API, a 3000 é o Next e a 8080 já estava ocupada no computador do aluno. Fixou a imagem na
+   6.2.6, porque a 7.0 juntou web e worker num processo só e o enunciado pede os dois separados.
+2. Instalou `@sentry/nextjs` e criou `instrumentation-client.ts`, `instrumentation.ts` (com `onRequestError`),
+   `sentry.server.config.ts` e `sentry.edge.config.ts`. Também envolveu o `next.config.ts` com `withSentryConfig`.
+3. Criou `app/pedidos/error.tsx`, `app/global-error.tsx` e o painel `/pedidos/testes` com 4 disparadores:
+   erro de renderização no client, Server Component com o banco fora do ar, Server Action e layout raiz.
+4. Testou de ponta a ponta numa conta temporária do GlitchTip, depois apagada com `down -v`, para o aluno criar a
+   dele. Rodou os 4 cenários em `development` e em `production`, inclusive o `reset()`. Conferiu no banco do
+   GlitchTip o ambiente, as tags, o usuário e o contexto. Com o upload de source maps, o stack trace de produção
+   apontou para `PainelFalhas.tsx:56` e `servidor/page.tsx:19`.
+5. Erros próprios pegos nos testes:
+   - O SDK v11 tirou `withSentryConfig` do pacote principal (agora é `@sentry/nextjs/config`) e a opção
+     `sendDefaultPii`. O TypeScript acusou os dois.
+   - A primeira simulação de queda usava a porta 1, que o `fetch` do Node bloqueia ("bad port"). A causa no
+     GlitchTip não seria `ECONNREFUSED`, por isso a simulação passou para a porta 59999.
+   - A tag `cenario` ficava grudada no escopo do navegador e aparecia no erro seguinte. Agora ela é limpa depois
+     de cada envio (`src/lib/monitoramento.ts`).
+
 ---
 
 ## Resumo das refatorações
@@ -110,3 +152,5 @@ A conexão com o laboratório foi testada depois, no Prompt 5.
 - [ ] Ler `docs/ai-decisions.md` e preencher os campos "Comentário do aluno".
 - [ ] Conseguir explicar sem ajuda o fluxo da seção "Fluxo de uma requisição" do README e mudar ao vivo um
       dos parâmetros da tabela "Parâmetros fáceis de alterar".
+- [ ] GlitchTip: criar a conta, colar a DSN no `ppw_client/.env.local` e salvar os prints em `docs/evidencias/`
+      (README, seção 8).
