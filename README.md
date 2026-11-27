@@ -434,6 +434,11 @@ desenvolvimento. Para usar outra porta: `GLITCHTIP_PORT=9090 docker compose up -
 Redis do GlitchTip **não publicam porta** no computador, então não brigam com o PostgreSQL do `ppw_server` (5432).
 A imagem está fixada na versão `6.2.6`, a última que ainda separa os processos `web` e `worker`.
 
+**Segurança:** o painel só aceita conexões do próprio computador (`127.0.0.1`). A `SECRET_KEY` padrão serve só
+para este ambiente local. Fora dele, gere uma (`openssl rand -hex 32`) e passe em `GLITCHTIP_SECRET_KEY`. Depois
+de criar a conta de administrador (seção 8.2), dá para fechar o cadastro com
+`GLITCHTIP_REGISTRATION=false docker compose up -d web worker`.
+
 Parar: `docker compose down`. Apagar tudo (conta, projetos, eventos): `docker compose down -v`.
 
 ### 8.2 Criar conta, organização e projeto

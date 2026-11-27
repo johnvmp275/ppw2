@@ -15,13 +15,17 @@ x-environment: &default-environment
   DATABASE_URL: postgres://glitchtip:glitchtip@postgres:5432/glitchtip
   VALKEY_URL: redis://redis:6379/0
   REDIS_URL: redis://redis:6379/0
-  SECRET_KEY: troque-esta-chave-em-producao-8f3a1c9e7b2d
+  # Chave de assinatura das sessões. O valor padrão serve só para este ambiente local de estudo;
+  # fora dele, gere uma (ex.: openssl rand -hex 32) e passe em GLITCHTIP_SECRET_KEY (arquivo .env ao lado).
+  SECRET_KEY: ${GLITCHTIP_SECRET_KEY:-dev-local-somente-troque-fora-do-laboratorio}
   PORT: 8000
   GLITCHTIP_DOMAIN: http://localhost:${GLITCHTIP_PORT:-8090}
   DEFAULT_FROM_EMAIL: glitchtip@localhost
   EMAIL_URL: consolemail://          # e-mails (convites, reset de senha) saem no log do container
-  ENABLE_USER_REGISTRATION: "true"
-  ENABLE_ORGANIZATION_CREATION: "true"
+  # Cadastro aberto para criar a conta de administrador. Depois dela, pode fechar com
+  # GLITCHTIP_REGISTRATION=false docker compose up -d web worker
+  ENABLE_USER_REGISTRATION: ${GLITCHTIP_REGISTRATION:-true}
+  ENABLE_ORGANIZATION_CREATION: ${GLITCHTIP_REGISTRATION:-true}
   GLITCHTIP_MAX_EVENT_LIFE_DAYS: 30
 
 x-depends_on: &default-depends_on
@@ -55,7 +59,8 @@ services:
     depends_on: *default-depends_on
     environment: *default-environment
     ports:
-      - "${GLITCHTIP_PORT:-8090}:8000"
+      # Só o próprio computador acessa (127.0.0.1): ninguém da rede local alcança o painel
+      - "127.0.0.1:${GLITCHTIP_PORT:-8090}:8000"
     volumes:
       - uploads:/code/uploads
     restart: unless-stopped
