@@ -1,8 +1,9 @@
 "use client";
 
+import * as Sentry from "@sentry/nextjs";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ChefHat, ClipboardList, Package, ShoppingCart, UserRound } from "lucide-react";
+import { Bug, ChefHat, ClipboardList, Package, ShoppingCart, UserRound } from "lucide-react";
 import React from "react";
 import { NativeSelect } from "@/components/ui/native-select";
 import { usuariosApi } from "@/lib/api";
@@ -15,11 +16,15 @@ const links = [
   { href: "/cozinha", titulo: "Cozinha", icone: ChefHat },
   { href: "/pedidos", titulo: "Pedidos", icone: ClipboardList },
   { href: "/produtos", titulo: "Produtos", icone: Package },
+  { href: "/pedidos/testes", titulo: "Testes de falha", icone: Bug },
 ];
 
 // "/pedidos/novo" e "/pedidos/123" também deixam "Pedidos" destacado
+// (o painel /pedidos/testes destaca só o próprio link)
 function linkAtivo(pathname: string, href: string) {
-  return href === "/" ? pathname === "/" : pathname.startsWith(href);
+  if (href === "/") return pathname === "/";
+  if (pathname.startsWith("/pedidos/testes")) return href === "/pedidos/testes";
+  return pathname.startsWith(href);
 }
 
 // Seletor de perfil: cada perfil enxerga botões diferentes (RBAC decidido no servidor)
@@ -40,6 +45,14 @@ function PerfilSelect() {
       })
       .catch(() => setUsuarios([]));
   }, [usuarioId]);
+
+  // Todo erro enviado ao GlitchTip leva o perfil que estava usando o sistema
+  React.useEffect(() => {
+    const usuario = usuarios.find((u) => u.id === usuarioId);
+    if (!usuario) return;
+    Sentry.setUser({ id: usuario.id, username: usuario.nome });
+    Sentry.setTag("papel", usuario.papel);
+  }, [usuarios, usuarioId]);
 
   return (
     <label className="flex items-center gap-1.5 text-sm">

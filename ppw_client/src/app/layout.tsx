@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { DeliveryNav } from "@/components/modules/delivery/DeliveryNav";
+import { GatilhoFalhaGlobal } from "@/components/modules/diagnostico/GatilhoFalhaGlobal";
 import { Toaster } from "sonner";
 import "./globals.css";
 
@@ -28,6 +29,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       {/* suppressHydrationWarning: extensões do navegador (ex.: ColorZilla) adicionam atributos no <body> antes do React carregar */}
       <body className="min-h-full flex flex-col bg-muted/40" suppressHydrationWarning>
         <DeliveryNav />
+        {/* Cenário 3 do painel /pedidos/testes: quebra aqui para acionar o app/global-error.tsx */}
+        <GatilhoFalhaGlobal />
         {children}
         {/* Avisos de sucesso/erro sem trocar de página */}
         <Toaster richColors position="bottom-right" closeButton />

@@ -1,0 +1,81 @@
+# GlitchTip (APM open source compatível com a API do Sentry) para receber os erros do ppw_client.
+# Rodar a partir desta pasta, no terminal WSL/Linux:
+#   docker compose up -d postgres redis
+#   docker compose run --rm migrate          # migração inicial do banco
+#   docker compose up -d web worker
+# Painel em http://localhost:8090 (outra porta: GLITCHTIP_PORT=9090 docker compose up -d web worker)
+#
+# Portas: o web fica na 8090 porque a 8000 já é da API Nest (ppw_server) e a 3000 é do Next (8080 costuma estar ocupada por outros servidores de desenvolvimento).
+# PostgreSQL e Redis NÃO publicam porta no computador (só a rede interna do compose os enxerga),
+# então não brigam com o PostgreSQL do ppw_server na 5432.
+#
+# Versão fixada em 6.2.6: é a última com processo "worker" separado (a 7.x juntou web e worker).
+
+x-environment: &default-environment
+  DATABASE_URL: postgres://glitchtip:glitchtip@postgres:5432/glitchtip
+  VALKEY_URL: redis://redis:6379/0
+  REDIS_URL: redis://redis:6379/0
+  SECRET_KEY: troque-esta-chave-em-producao-8f3a1c9e7b2d
+  PORT: 8000
+  GLITCHTIP_DOMAIN: http://localhost:${GLITCHTIP_PORT:-8090}
+  DEFAULT_FROM_EMAIL: glitchtip@localhost
+  EMAIL_URL: consolemail://          # e-mails (convites, reset de senha) saem no log do container
+  ENABLE_USER_REGISTRATION: "true"
+  ENABLE_ORGANIZATION_CREATION: "true"
+  GLITCHTIP_MAX_EVENT_LIFE_DAYS: 30
+
+x-depends_on: &default-depends_on
+  postgres:
+    condition: service_healthy
+  redis:
+    condition: service_started
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: glitchtip
+      POSTGRES_PASSWORD: glitchtip
+      POSTGRES_DB: glitchtip
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U glitchtip -d glitchtip"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+
+  web:
+    image: glitchtip/glitchtip:6.2.6
+    depends_on: *default-depends_on
+    environment: *default-environment
+    ports:
+      - "${GLITCHTIP_PORT:-8090}:8000"
+    volumes:
+      - uploads:/code/uploads
+    restart: unless-stopped
+
+  worker:
+    image: glitchtip/glitchtip:6.2.6
+    command: ./bin/run-worker.sh
+    depends_on: *default-depends_on
+    environment: *default-environment
+    volumes:
+      - uploads:/code/uploads
+    restart: unless-stopped
+
+  migrate:
+    image: glitchtip/glitchtip:6.2.6
+    command: ./bin/run-migrate.sh
+    depends_on: *default-depends_on
+    environment: *default-environment
+    profiles: ["migrate"]               # só roda quando chamado: docker compose run --rm migrate
+
+volumes:
+  pg-data:
+  uploads:
