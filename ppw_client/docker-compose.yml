@@ -1,0 +1,15 @@
+# Front em container. Rodar a partir desta pasta (ppw_client):
+#   docker compose up -d --build
+# Front em http://localhost:3000. A API precisa estar rodando na porta 8000 do computador
+# (pelo docker compose do ppw_server ou com npm run start:dev).
+services:
+  web:
+    build:
+      context: .
+      args:
+        # De dentro do container, "localhost" é o próprio container; host.docker.internal é o computador
+        API_URL: http://host.docker.internal:8000
+    ports:
+      - "3000:3000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

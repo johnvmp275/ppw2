@@ -15,7 +15,7 @@ export interface Sql {
 }
 
 // Duas implementações com o MESMO SQL (dialeto PostgreSQL):
-//  - PgDatabase: PostgreSQL de verdade (docker compose), quando DATABASE_URL existe
+//  - PgDatabase: PostgreSQL de verdade (ex.: servidor do laboratório), quando DATABASE_URL existe
 //  - PgliteDatabase: PostgreSQL compilado para WebAssembly, roda dentro do Node sem instalar nada.
 //    Usado no desenvolvimento local e nos testes.
 export abstract class Database implements Sql {

@@ -13,7 +13,7 @@ import { PgPedidoRepository } from './postgres/repositories/pg-pedido.repository
 import { PgProdutoRepository } from './postgres/repositories/pg-produto.repository';
 import { PgUsuarioRepository } from './postgres/repositories/pg-usuario.repository';
 
-// DATABASE_URL definida -> PostgreSQL de verdade (servidor do laboratório ou docker compose),
+// DATABASE_URL definida -> PostgreSQL de verdade (ex.: servidor do laboratório),
 //                          no schema indicado por ?schema=
 // sem DATABASE_URL     -> PGlite gravando em data/pglite (ou PGLITE_DIR=memory:// nos testes)
 async function abrirBanco(): Promise<Database> {

@@ -1,0 +1,34 @@
+# API + PostgreSQL em containers. Rodar a partir desta pasta (ppw_server):
+#   docker compose up -d --build
+# API em http://localhost:8000 · PostgreSQL em localhost:5432 (delivery / delivery)
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: delivery
+      POSTGRES_PASSWORD: delivery
+      POSTGRES_DB: delivery
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U delivery -d delivery"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  api:
+    build: .
+    environment:
+      # "postgres" é o nome do serviço acima na rede do compose
+      DATABASE_URL: postgresql://delivery:delivery@postgres:5432/delivery?schema=delivery
+      PORT: 8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
