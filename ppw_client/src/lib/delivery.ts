@@ -41,78 +41,9 @@ export type StatusPedido =
   | 'ENTREGUE'
   | 'CANCELADO';
 
-export interface ItemPedido {
-  produtoId: string;
-  nome: string;
-  precoUnitario: number;
-  quantidade: number;
-  subtotal: number;
-  tempoPreparoMin: number;
-  reservaEstoque: boolean;
-}
-
-// Uma ação da máquina de estados que o perfil atual pode executar agora.
-// Quem decide a lista é o servidor; o front só desenha os botões.
-export interface AcaoDisponivel {
-  nome: string;
-  rotulo: string;
-  destino: StatusPedido;
-  exigeJustificativa: boolean;
-}
-
-export interface Pedido {
-  id: string;
-  numero: number;
-  cliente: string;
-  telefone: string;
-  endereco: string;
-  observacao: string;
-  itens: ItemPedido[];
-  total: number;
-  status: StatusPedido;
-  versao: number;
-  entregadorId: string | null;
-  tempoPreparoMin: number;
-  prazoPreparoEm: string | null;
-  atrasado: boolean;
-  valorPerda: number;
-  acoesDisponiveis: AcaoDisponivel[];
-  criadoEm: string;
-  atualizadoEm: string;
-}
-
-export interface RegistroHistorico {
-  id: number;
-  acao: string;
-  estadoAnterior: StatusPedido | null;
-  novoEstado: StatusPedido;
-  autor: { id: string; nome: string; papel: Papel };
-  justificativa: string | null;
-  detalhes: Record<string, unknown> | null;
-  criadoEm: string;
-}
-
-export interface LeadTimeEtapa {
-  status: StatusPedido;
-  pedidos: number;
-  mediaMin: number;
-  maximoMin: number;
-}
-
-// Corpo enviado ao criar um pedido. O preço não vai: o servidor pega do cadastro de produtos.
-export interface PedidoInput {
-  cliente: string;
-  telefone: string;
-  endereco: string;
-  observacao: string;
-  itens: { produtoId: string; quantidade: number }[];
-}
-
-// Na alteração vão também a versão que o usuário está vendo e, se o preparo já começou, a justificativa
-export interface PedidoUpdateInput extends PedidoInput {
-  versao: number;
-  justificativa?: string;
-}
+// Os contratos dos pedidos ficam separados por lado do CQRS:
+//  - lib/pedidos/read-models.ts + lib/pedidos/queries.ts  (leitura: projeções por tela)
+//  - lib/pedidos/commands.ts                              (escrita: intenções, devolvem só o id)
 
 // Colunas do kanban, na ordem do fluxo
 export const ETAPAS: { status: StatusPedido; titulo: string; cor: string }[] = [
@@ -125,9 +56,6 @@ export const ETAPAS: { status: StatusPedido; titulo: string; cor: string }[] = [
 
 export const CANCELADO = { status: 'CANCELADO' as const, titulo: 'Cancelado', cor: 'bg-rose-500' };
 export const TODOS_STATUS = [...ETAPAS, CANCELADO];
-
-// Status em que ainda dá para adicionar/remover itens (mesma regra do servidor)
-export const STATUS_EDITAVEIS: StatusPedido[] = ['RECEBIDO', 'EM_PREPARO'];
 
 export function etapaDoStatus(status: StatusPedido) {
   return TODOS_STATUS.find((e) => e.status === status) ?? ETAPAS[0];

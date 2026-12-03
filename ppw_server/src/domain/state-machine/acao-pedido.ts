@@ -2,6 +2,7 @@ import { Papel, Usuario } from '../entities/usuario.entity';
 import { Pedido } from '../entities/pedido.entity';
 import { GuardaTransicaoError, PermissaoNegadaError, TransicaoInvalidaError } from '../errors/domain.error';
 import { texto } from '../shared/normalizar';
+import { SituacaoPedido } from '../value-objects/situacao-pedido';
 import { StatusPedido } from '../value-objects/status-pedido';
 
 export const JUSTIFICATIVA_MINIMA = 10;
@@ -64,11 +65,13 @@ export abstract class AcaoPedido {
     return this.papeis;
   }
 
-  podeExecutar(usuario: Usuario, pedido: Pedido): boolean {
+  // Recebe só a situação do pedido (status, entregador, prazo): serve tanto para a entidade
+  // (ao executar) quanto para a projeção de leitura (ao listar os botões).
+  podeExecutar(usuario: Usuario, pedido: SituacaoPedido): boolean {
     return usuario.ativo && usuario.temPapel(...this.papeisPara(pedido.status));
   }
 
-  exigeJustificativa(_pedido: Pedido, _agora: Date): boolean {
+  exigeJustificativa(_pedido: SituacaoPedido, _agora: Date): boolean {
     return false;
   }
 
@@ -106,7 +109,7 @@ export abstract class AcaoPedido {
     return resultado;
   }
 
-  descrever(pedido: Pedido, agora: Date): DescricaoAcao {
+  descrever(pedido: SituacaoPedido, agora: Date): DescricaoAcao {
     return {
       nome: this.nome,
       rotulo: this.rotulo,

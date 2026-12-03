@@ -68,9 +68,16 @@ describe(`API de delivery (e2e) - ${URL_TESTE ? 'PostgreSQL real' : 'PGlite'}`, 
   const api = () => request(app.getHttpServer());
   const como = (usuarioId: string) => ({ 'X-Usuario-Id': usuarioId });
 
+  // Query: tela do pedido (GET /pedidos/:id), do ponto de vista de um perfil
+  async function detalhe(id: string, usuarioId = GERENTE) {
+    return (await api().get(`/pedidos/${id}`).set(como(usuarioId)).expect(200)).body;
+  }
+
+  // Command (POST /pedidos devolve só o id) seguido da query que lê o pedido criado
   async function criarPedido(itens = [{ produtoId: MARMITA, quantidade: 2 }, { produtoId: REFRI, quantidade: 1 }]) {
     const res = await api().post('/pedidos').set(como(ATENDENTE)).send({ ...entrega, itens }).expect(201);
-    return res.body;
+    expect(res.body).toEqual({ id: expect.any(String) });
+    return detalhe(res.body.id, ATENDENTE);
   }
 
   function acao(id: string, nome: string, usuarioId: string, versao: number, justificativa?: string) {
@@ -91,16 +98,24 @@ describe(`API de delivery (e2e) - ${URL_TESTE ? 'PostgreSQL real' : 'PGlite'}`, 
     const pedido = await criarPedido();
     expect(pedido).toMatchObject({ numero: 1, status: 'RECEBIDO', versao: 1, total: 55.8 });
 
-    let atual = (await acao(pedido.id, 'iniciar-preparo', COZINHEIRO, 1).expect(200)).body;
+    // Command devolve só o id; o estado novo vem da query
+    expect((await acao(pedido.id, 'iniciar-preparo', COZINHEIRO, 1).expect(200)).body).toEqual({ id: pedido.id });
+    let atual = await detalhe(pedido.id, COZINHEIRO);
     expect(atual).toMatchObject({ status: 'EM_PREPARO', versao: 2 });
     expect(atual.prazoPreparoEm).not.toBeNull();
 
-    atual = (await acao(pedido.id, 'marcar-pronto', COZINHEIRO, 2).expect(200)).body;
-    atual = (await acao(pedido.id, 'devolver-ao-preparo', GERENTE, 3, 'Faltou o talher na embalagem').expect(200)).body;
-    atual = (await acao(pedido.id, 'marcar-pronto', COZINHEIRO, 4).expect(200)).body;
-    atual = (await acao(pedido.id, 'despachar', ENTREGADOR, 5).expect(200)).body;
-    atual = (await acao(pedido.id, 'confirmar-entrega', ENTREGADOR, 6).expect(200)).body;
-    expect(atual).toMatchObject({ status: 'ENTREGUE', versao: 7, entregadorId: ENTREGADOR, acoesDisponiveis: [] });
+    await acao(pedido.id, 'marcar-pronto', COZINHEIRO, 2).expect(200);
+    await acao(pedido.id, 'devolver-ao-preparo', GERENTE, 3, 'Faltou o talher na embalagem').expect(200);
+    await acao(pedido.id, 'marcar-pronto', COZINHEIRO, 4).expect(200);
+    await acao(pedido.id, 'despachar', ENTREGADOR, 5).expect(200);
+    await acao(pedido.id, 'confirmar-entrega', ENTREGADOR, 6).expect(200);
+    atual = await detalhe(pedido.id, ENTREGADOR);
+    expect(atual).toMatchObject({
+      status: 'ENTREGUE',
+      versao: 7,
+      entregador: { id: ENTREGADOR, nome: 'Edu' },
+      acoesDisponiveis: [],
+    });
 
     const historico = (await api().get(`/pedidos/${pedido.id}/historico`).set(como(GERENTE)).expect(200)).body;
     expect(historico.map((h) => [h.estadoAnterior, h.novoEstado])).toEqual([
@@ -138,6 +153,8 @@ describe(`API de delivery (e2e) - ${URL_TESTE ? 'PostgreSQL real' : 'PGlite'}`, 
     expect(invalida.body.message).toContain('RECEBIDO');
     await acao(pedido.id, 'cancelar', ATENDENTE, 1, 'curta').expect(422);
     await acao(pedido.id, 'iniciar-preparo', COZINHEIRO, undefined as unknown as number).expect(400);
+    // Não existe rota genérica de "mudar status": ação desconhecida não tem rota
+    await acao(pedido.id, 'pular-para-entregue', GERENTE, 1).expect(404);
 
     expect((await api().get(`/pedidos/${pedido.id}`).set(como(GERENTE))).body.status).toBe('RECEBIDO');
   });
@@ -169,7 +186,9 @@ describe(`API de delivery (e2e) - ${URL_TESTE ? 'PostgreSQL real' : 'PGlite'}`, 
     expect(vendas.filter((r) => r.status === 409)).toHaveLength(2);
     expect(await estoque(PUDIM)).toBe(0);
     // A SEQUENCE não repete número, mesmo com pedidos que deram rollback
-    const numeros = vendas.filter((r) => r.status === 201).map((r) => r.body.numero);
+    const numeros = await Promise.all(
+      vendas.filter((r) => r.status === 201).map(async (r) => (await detalhe(r.body.id)).numero),
+    );
     expect(new Set(numeros).size).toBe(3);
   });
 
@@ -191,9 +210,9 @@ describe(`API de delivery (e2e) - ${URL_TESTE ? 'PostgreSQL real' : 'PGlite'}`, 
     await acao(pedido.id, 'iniciar-preparo', COZINHEIRO, 1).expect(200);
 
     await acao(pedido.id, 'cancelar', ATENDENTE, 2, 'Cliente desistiu').expect(403);
-    const cancelado = (await acao(pedido.id, 'cancelar', GERENTE, 2, 'Cliente desistiu').expect(200)).body;
+    await acao(pedido.id, 'cancelar', GERENTE, 2, 'Cliente desistiu').expect(200);
 
-    expect(cancelado).toMatchObject({ status: 'CANCELADO', valorPerda: 49.8 });
+    expect(await detalhe(pedido.id)).toMatchObject({ status: 'CANCELADO', valorPerda: 49.8 });
     expect(await estoque(REFRI)).toBe(24);
 
     const { rows } = await db.query<{ tipo: string; quantidade: number }>(
@@ -221,15 +240,14 @@ describe(`API de delivery (e2e) - ${URL_TESTE ? 'PostgreSQL real' : 'PGlite'}`, 
       .send({ ...entrega, itens: novosItens, versao: 2, justificativa: 'Cliente pediu mais refri' })
       .expect(403);
 
-    const alterado = (
-      await api()
-        .put(`/pedidos/${pedido.id}`)
-        .set(como(ATENDENTE))
-        .send({ ...entrega, itens: novosItens, versao: 2, justificativa: 'Cliente trocou 1 marmita por 2 refris' })
-        .expect(200)
-    ).body;
+    const resposta = await api()
+      .put(`/pedidos/${pedido.id}`)
+      .set(como(ATENDENTE))
+      .send({ ...entrega, itens: novosItens, versao: 2, justificativa: 'Cliente trocou 1 marmita por 2 refris' })
+      .expect(200);
+    expect(resposta.body).toEqual({ id: pedido.id });
 
-    expect(alterado).toMatchObject({ status: 'EM_PREPARO', versao: 3, total: 42.9, valorPerda: 24.9 });
+    expect(await detalhe(pedido.id, ATENDENTE)).toMatchObject({ status: 'EM_PREPARO', versao: 3, total: 42.9, valorPerda: 24.9 });
     expect(await estoque(REFRI)).toBe(21);
 
     await acao(pedido.id, 'marcar-pronto', COZINHEIRO, 3).expect(200);
@@ -281,6 +299,72 @@ describe(`API de delivery (e2e) - ${URL_TESTE ? 'PostgreSQL real' : 'PGlite'}`, 
     const publico = (await api().get(`/acompanhamento/${pedido.id}`).expect(200)).body;
     expect(publico).toMatchObject({ numero: 1, cliente: 'Maria', status: 'EM_PREPARO' });
     expect(publico.endereco).toBeUndefined();
+  });
+
+  it('CQRS: queries não têm efeito colateral (nada muda no banco e nenhum evento é publicado)', async () => {
+    const pedido = await criarPedido();
+    await acao(pedido.id, 'iniciar-preparo', COZINHEIRO, 1).expect(200);
+
+    const fotografia = async () => ({
+      pedidos: (await db.query('SELECT id, versao, status, atualizado_em FROM pedidos ORDER BY id')).rows,
+      historico: (await db.query('SELECT count(*)::int AS n FROM pedido_historico')).rows[0],
+      estoque: (await db.query('SELECT id, estoque FROM produtos ORDER BY id')).rows,
+      movimentacoes: (await db.query('SELECT count(*)::int AS n FROM movimentacoes_estoque')).rows[0],
+    });
+    const antes = await fotografia();
+    const eventos: EventoPedido[] = [];
+    const assinatura = app.get(RxPublicadorEventos).eventos$.subscribe((e) => eventos.push(e));
+
+    for (const usuario of [ATENDENTE, COZINHEIRO, ENTREGADOR, GERENTE]) {
+      await api().get('/pedidos').set(como(usuario)).expect(200);
+      await api().get(`/pedidos/${pedido.id}`).set(como(usuario)).expect(200);
+      await api().get(`/pedidos/${pedido.id}/resumo`).set(como(usuario)).expect(200);
+      await api().get(`/pedidos/${pedido.id}/historico`).set(como(usuario)).expect(200);
+      await api().get('/pedidos/metricas/lead-time').set(como(usuario)).expect(200);
+      await api().get('/pedidos/maquina-estados').set(como(usuario)).expect(200);
+    }
+    await api().get(`/acompanhamento/${pedido.id}`).expect(200);
+    assinatura.unsubscribe();
+
+    expect(await fotografia()).toEqual(antes);
+    expect(eventos).toEqual([]);
+  });
+
+  it('CQRS: cada tela recebe a sua projeção, com joins e campos já resolvidos', async () => {
+    const pedido = await criarPedido();
+    await acao(pedido.id, 'iniciar-preparo', COZINHEIRO, 1).expect(200);
+    await acao(pedido.id, 'marcar-pronto', COZINHEIRO, 2).expect(200);
+    await acao(pedido.id, 'despachar', ENTREGADOR, 3).expect(200);
+
+    // Kanban/lista: texto pronto, contadores e nome do entregador; sem colunas internas
+    const [resumo] = (await api().get('/pedidos').set(como(ENTREGADOR)).expect(200)).body;
+    expect(resumo).toMatchObject({
+      id: pedido.id,
+      status: 'EM_ROTA_DE_ENTREGA',
+      quantidadeItens: 3,
+      total: 55.8,
+      entregadorNome: 'Edu',
+    });
+    expect(resumo.resumoItens).toMatch(/^\d× .+, \d× .+$/);
+    expect(resumo.acoesDisponiveis.map((a) => a.nome)).toEqual(['CONFIRMAR_ENTREGA']);
+    expect(resumo).not.toHaveProperty('entregadorId');
+    expect(resumo).not.toHaveProperty('criadoPorId');
+    expect(resumo.itens[0]).toEqual({ produtoId: expect.any(String), nome: expect.any(String), quantidade: expect.any(Number) });
+    expect(await api().get(`/pedidos/${pedido.id}/resumo`).set(como(ENTREGADOR)).expect(200).then((r) => r.body)).toEqual(resumo);
+
+    // Tela do pedido: o formulário sabe se pode ser usado, sem repetir a regra no front
+    expect((await detalhe(pedido.id, ATENDENTE)).alteracao).toEqual({ permitida: false, bloqueio: 'ETAPA', exigeJustificativa: false });
+    expect(await detalhe(pedido.id, ATENDENTE)).toMatchObject({ lancadoPor: { id: ATENDENTE, nome: 'Ana' } });
+    const novo = await criarPedido([{ produtoId: MARMITA, quantidade: 1 }]);
+    expect((await detalhe(novo.id, COZINHEIRO)).alteracao).toMatchObject({ permitida: false, bloqueio: 'PERFIL' });
+    expect((await detalhe(novo.id, ATENDENTE)).alteracao).toMatchObject({ permitida: true, bloqueio: null });
+
+    // Histórico com autor resolvido e marcação de mudança de etapa
+    const historico = (await api().get(`/pedidos/${pedido.id}/historico`).set(como(GERENTE))).body;
+    expect(historico[3]).toMatchObject({ acao: 'DESPACHAR', mudouEtapa: true, autor: { nome: 'Edu', papel: 'ENTREGADOR' } });
+
+    await api().get('/pedidos/nao-e-uuid').set(como(GERENTE)).expect(404);
+    await api().get('/pedidos?status=INVENTADO').set(como(GERENTE)).expect(400);
   });
 
   it('cardápio: só o gerente altera, e o estoque muda por ajuste relativo', async () => {

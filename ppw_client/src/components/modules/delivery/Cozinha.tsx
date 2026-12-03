@@ -2,8 +2,9 @@
 
 import { PedidoCard } from "@/components/cards/PedidoCard";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { pedidosApi } from "@/lib/api";
-import { ETAPAS, LeadTimeEtapa, Pedido, StatusPedido, mensagemDeErro } from "@/lib/delivery";
+import { ETAPAS, StatusPedido, mensagemDeErro } from "@/lib/delivery";
+import { pedidosQueries } from "@/lib/pedidos/queries";
+import { LeadTimeEtapa, PedidoResumo } from "@/lib/pedidos/read-models";
 import { EventoPedido, useAgora, useEventosPedidos } from "@/lib/eventos";
 import { useUsuarioId } from "@/lib/sessao";
 import { cn } from "@/lib/utils";
@@ -15,7 +16,7 @@ export default function Cozinha() {
 
   const usuarioId = useUsuarioId();
   const agora = useAgora();
-  const [pedidos, setPedidos] = React.useState<Pedido[]>([]);
+  const [pedidos, setPedidos] = React.useState<PedidoResumo[]>([]);
   const [leadTime, setLeadTime] = React.useState<LeadTimeEtapa[]>([]);
   const [erro, setErro] = React.useState<string>('');
   const [colunaAtiva, setColunaAtiva] = React.useState<StatusPedido | null>(null);
@@ -23,7 +24,7 @@ export default function Cozinha() {
   const fetchPedidos = React.useCallback(async () => {
     if (!usuarioId) return;
     try {
-      const [lista, metricas] = await Promise.all([pedidosApi.listar(), pedidosApi.leadTime()]);
+      const [lista, metricas] = await Promise.all([pedidosQueries.listarResumos(), pedidosQueries.leadTime()]);
       setPedidos(lista);
       setLeadTime(metricas);
       setErro('');
@@ -37,19 +38,24 @@ export default function Cozinha() {
     fetchPedidos();
   }, [fetchPedidos]);
 
-  function substituir(atualizado: Pedido) {
+  function substituir(atualizado: PedidoResumo) {
     setPedidos((atual) => {
       const existe = atual.some((p) => p.id === atualizado.id);
       return existe ? atual.map((p) => (p.id === atualizado.id ? atualizado : p)) : [...atual, atualizado];
     });
   }
 
-  // Tempo real: o servidor avisa qual pedido mudou e buscamos só ele (com as ações do perfil atual)
+  // Query de um card só: o resumo de um pedido, com as ações do perfil atual
+  async function recarregarCard(pedidoId: string) {
+    substituir(await pedidosQueries.buscarResumo(pedidoId));
+  }
+
+  // Tempo real: o servidor avisa qual pedido mudou e buscamos só ele
   async function handleEvento(evento: EventoPedido) {
     const atual = pedidos.find((p) => p.id === evento.pedidoId);
     if (atual && atual.versao >= evento.versao) return; // já temos essa versão (fomos nós que mudamos)
     try {
-      substituir(await pedidosApi.buscar(evento.pedidoId));
+      await recarregarCard(evento.pedidoId);
       if (evento.tipo === 'PEDIDO_CRIADO') toast.info(`Novo pedido #${evento.numero} na cozinha`);
     } catch {
       // se falhar, a próxima reconexão recarrega tudo
@@ -59,7 +65,8 @@ export default function Cozinha() {
   const conexao = useEventosPedidos('/pedidos/eventos', handleEvento, fetchPedidos);
 
   const { executar, dialogo, enviando } = useExecutorAcoes({
-    onSucesso: substituir,
+    // O command devolveu só o id: a query traz o card com status, versão e ações novas
+    onSucesso: (pedidoId) => { recarregarCard(pedidoId).catch(() => fetchPedidos()); },
     // 409: alguém mexeu antes; recarrega para mostrar o estado real
     onFalha: (_pedido, status) => { if (status === 409) fetchPedidos(); },
   });

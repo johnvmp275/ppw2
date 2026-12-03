@@ -1,23 +1,16 @@
-import { DadosEntrega, Pedido } from '../../../domain/entities/pedido.entity';
-import { Usuario } from '../../../domain/entities/usuario.entity';
+import { PublicadorEventos } from '../../../application/ports/publicador-eventos';
+import { UnitOfWork } from '../../../application/ports/unit-of-work';
 import { NotFoundError, RegraNegocioError } from '../../../domain/errors/domain.error';
 import { PoliticaAlteracaoPedido } from '../../../domain/services/politica-alteracao-pedido';
 import { texto } from '../../../domain/shared/normalizar';
-import { PublicadorEventos } from '../../ports/publicador-eventos';
-import { UnitOfWork } from '../../ports/unit-of-work';
-import { montarItensPedido } from './montar-itens-pedido';
-import { garantirVersao, lerVersao } from './versao';
+import { AlterarItensPedidoCommand } from './alterar-itens-pedido.command';
+import { montarItensPedido } from './shared/montar-itens-pedido';
+import { garantirVersao, lerVersao } from './shared/versao';
 
-export interface UpdatePedidoInput extends DadosEntrega {
-  itens: unknown;
-  versao: unknown;
-  justificativa?: string;
-  // Não é aceito: aparece aqui só para podermos recusar explicitamente
-  status?: unknown;
-}
-
-// Adicionais e remoções. O status NÃO muda por aqui (só pelas ações da máquina de estados).
-export class UpdatePedidoUseCase {
+// Invariantes (PoliticaAlteracaoPedido): só atendente/gerente; só em RECEBIDO ou EM_PREPARO;
+// em preparo exige justificativa; o que sai do pedido volta ao estoque ou vira perda.
+// Retorna só o id do pedido.
+export class AlterarItensPedidoHandler {
   private readonly politica = new PoliticaAlteracaoPedido();
 
   constructor(
@@ -25,25 +18,26 @@ export class UpdatePedidoUseCase {
     private readonly publicador: PublicadorEventos,
   ) {}
 
-  async execute(id: string, input: UpdatePedidoInput, usuario: Usuario): Promise<Pedido> {
-    if (input.status !== undefined) {
+  async execute(command: AlterarItensPedidoCommand): Promise<string> {
+    if (command.status !== undefined) {
       throw new RegraNegocioError(
         'O status não pode ser alterado por formulário. Use a ação correspondente: POST /pedidos/:id/acoes/:acao',
       );
     }
-    const versao = lerVersao(input.versao);
-    const justificativa = texto(input.justificativa);
+    const usuario = command.autor;
+    const versao = lerVersao(command.versao);
+    const justificativa = texto(command.justificativa);
 
     const pedido = await this.uow.executar(async (repos) => {
-      const pedido = await repos.pedidos.findByIdParaAtualizar(id);
+      const pedido = await repos.pedidos.findByIdParaAtualizar(command.pedidoId);
       if (!pedido) {
-        throw new NotFoundError(`O pedido com o id = ${id} não foi encontrado`);
+        throw new NotFoundError(`O pedido com o id = ${command.pedidoId} não foi encontrado`);
       }
       garantirVersao(pedido, versao);
       this.politica.validar(pedido, usuario, justificativa);
 
-      const itens = await montarItensPedido(input.itens, repos.produtos, pedido.itens);
-      const resultado = this.politica.aplicar(pedido, input, itens, new Date());
+      const itens = await montarItensPedido(command.itens, repos.produtos, pedido.itens);
+      const resultado = this.politica.aplicar(pedido, command, itens, new Date());
       const mov = { pedidoId: pedido.id, autorId: usuario.id, motivo: `Alteração do pedido #${pedido.numero}` };
 
       const porProduto = <T extends { produtoId: string }>(a: T, b: T) => a.produtoId.localeCompare(b.produtoId);
@@ -76,6 +70,6 @@ export class UpdatePedidoUseCase {
       acao: 'ALTERAR',
       ocorridoEm: new Date().toISOString(),
     });
-    return pedido;
+    return pedido.id;
   }
 }

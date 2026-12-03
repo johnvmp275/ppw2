@@ -1,10 +1,10 @@
 import { Button } from "@/components/ui/button";
-import { AcaoDisponivel, Pedido } from "@/lib/delivery";
+import { AcaoDisponivel, PedidoComAcoes } from "@/lib/pedidos/read-models";
 import { cn } from "@/lib/utils";
 
 interface AcoesPedidoProps {
-  pedido: Pedido;
-  onExecutar: (pedido: Pedido, acao: AcaoDisponivel) => void;
+  pedido: PedidoComAcoes;
+  onExecutar: (pedido: PedidoComAcoes, acao: AcaoDisponivel) => void;
   desabilitado?: boolean;
   className?: string;
 }

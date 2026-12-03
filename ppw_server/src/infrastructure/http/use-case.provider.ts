@@ -1,6 +1,6 @@
 import { InjectionToken, Provider, Type } from '@nestjs/common';
 
-// Os casos de uso são classes puras, sem decorators do Nest.
+// Casos de uso e handlers (commands/queries) são classes puras, sem decorators do Nest.
 // Este helper ensina o Nest a criá-los, passando as dependências (repositórios) no construtor.
 export function useCaseProvider<T>(useCase: Type<T>, dependencias: InjectionToken[]): Provider {
   return {

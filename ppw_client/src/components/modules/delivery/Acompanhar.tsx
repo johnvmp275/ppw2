@@ -2,8 +2,9 @@
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Acompanhamento, acompanhamentoApi } from "@/lib/api";
 import { CANCELADO, ETAPAS, formatarHora, formatarMoeda, mensagemDeErro } from "@/lib/delivery";
+import { pedidosQueries } from "@/lib/pedidos/queries";
+import { Acompanhamento } from "@/lib/pedidos/read-models";
 import { useEventosPedidos } from "@/lib/eventos";
 import { cn } from "@/lib/utils";
 import { Check } from "lucide-react";
@@ -17,7 +18,7 @@ export default function Acompanhar({ id }: { id: string }) {
 
   const carregar = React.useCallback(async () => {
     try {
-      setPedido(await acompanhamentoApi.buscar(id));
+      setPedido(await pedidosQueries.acompanhamento(id));
       setErro('');
     } catch (error) {
       setErro(mensagemDeErro(error));

@@ -1,6 +1,6 @@
-import { Pedido } from '../entities/pedido.entity';
 import { Papel, Usuario } from '../entities/usuario.entity';
 import { ValidationError } from '../errors/domain.error';
+import { SituacaoPedido } from '../value-objects/situacao-pedido';
 import { STATUS_PEDIDO, StatusPedido } from '../value-objects/status-pedido';
 import { AcaoPedido, ContextoTransicao, DescricaoAcao, ResultadoTransicao } from './acao-pedido';
 import { CancelarAcao } from './acoes/cancelar.acao';
@@ -48,7 +48,8 @@ export class MaquinaEstadosPedido {
 
   // O que este usuário pode fazer com este pedido agora (a UI só mostra estes botões).
   // Guardas que consultam o banco (ex.: limite de entregas) só são avaliadas ao executar.
-  acoesDisponiveis(pedido: Pedido, usuario: Usuario, agora = new Date()): DescricaoAcao[] {
+  // Não lança erro nem consulta nada: é uma leitura pura, por isso as queries (CQRS) podem usá-la.
+  acoesDisponiveis(pedido: SituacaoPedido, usuario: Usuario, agora = new Date()): DescricaoAcao[] {
     return [...this.acoes.values()]
       .filter((acao) => acao.saiDe(pedido.status) && acao.podeExecutar(usuario, pedido))
       .map((acao) => acao.descrever(pedido, agora));
