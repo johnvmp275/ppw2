@@ -1,20 +1,14 @@
-import { Pedido } from '../../../domain/entities/pedido.entity';
-import { Usuario } from '../../../domain/entities/usuario.entity';
-import { NotFoundError } from '../../../domain/errors/domain.error';
-import { texto } from '../../../domain/shared/normalizar';
-import { MaquinaEstadosPedido } from '../../../domain/state-machine/maquina-estados-pedido';
-import { PublicadorEventos } from '../../ports/publicador-eventos';
-import { UnitOfWork } from '../../ports/unit-of-work';
+import { PublicadorEventos } from '../../../../application/ports/publicador-eventos';
+import { UnitOfWork } from '../../../../application/ports/unit-of-work';
+import { NotFoundError } from '../../../../domain/errors/domain.error';
+import { texto } from '../../../../domain/shared/normalizar';
+import { MaquinaEstadosPedido } from '../../../../domain/state-machine/maquina-estados-pedido';
+import { TransicaoPedidoCommand } from './transicao-pedido.command';
 import { garantirVersao, lerVersao } from './versao';
 
-export interface ExecutarAcaoInput {
-  pedidoId: string;
-  acao: string;
-  versao: unknown;
-  justificativa?: unknown;
-}
-
-// Única porta de entrada para mudar o status de um pedido.
+// Passos comuns a todo command de transição (Template Method). Cada handler concreto só diz
+// qual ação da máquina de estados ele executa; a regra da ação (origem, papéis, justificativa,
+// guarda e efeitos) continua no domínio, em domain/state-machine/acoes/.
 //
 // Tudo dentro de UMA transação:
 //   1. SELECT ... FOR UPDATE no pedido (ninguém mais mexe nele até o COMMIT)
@@ -23,8 +17,13 @@ export interface ExecutarAcaoInput {
 //   4. devolve estoque (se for cancelamento)
 //   5. UPDATE ... WHERE versao = :versao
 //   6. INSERT na trilha de auditoria
-// Qualquer erro em qualquer passo = ROLLBACK de tudo.
-export class ExecutarAcaoPedidoUseCase {
+// Qualquer erro em qualquer passo = ROLLBACK de tudo. Depois do COMMIT, publica o evento.
+//
+// Retorna só o id do pedido: quem precisa do estado novo faz uma query (GET /pedidos/:id).
+export abstract class TransicaoPedidoHandler<C extends TransicaoPedidoCommand> {
+  // Nome da ação na máquina de estados (ex.: 'INICIAR_PREPARO')
+  protected abstract readonly acao: string;
+
   constructor(
     private readonly uow: UnitOfWork,
     private readonly maquina: MaquinaEstadosPedido,
@@ -32,15 +31,16 @@ export class ExecutarAcaoPedidoUseCase {
     private readonly relogio: () => Date = () => new Date(),
   ) {}
 
-  async execute(input: ExecutarAcaoInput, usuario: Usuario): Promise<Pedido> {
-    const acao = this.maquina.acao(input.acao);
-    const versao = lerVersao(input.versao);
-    const justificativa = texto(input.justificativa);
+  async execute(command: C): Promise<string> {
+    const acao = this.maquina.acao(this.acao);
+    const versao = lerVersao(command.versao);
+    const justificativa = texto(command.justificativa);
+    const usuario = command.autor;
 
     const pedido = await this.uow.executar(async (repos) => {
-      const pedido = await repos.pedidos.findByIdParaAtualizar(input.pedidoId);
+      const pedido = await repos.pedidos.findByIdParaAtualizar(command.pedidoId);
       if (!pedido) {
-        throw new NotFoundError(`O pedido com o id = ${input.pedidoId} não foi encontrado`);
+        throw new NotFoundError(`O pedido com o id = ${command.pedidoId} não foi encontrado`);
       }
       garantirVersao(pedido, versao);
 
@@ -83,6 +83,6 @@ export class ExecutarAcaoPedidoUseCase {
       acao: acao.nome,
       ocorridoEm: new Date().toISOString(),
     });
-    return pedido;
+    return pedido.id;
   }
 }

@@ -6,8 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { pedidosApi } from "@/lib/api";
-import { Pedido, StatusPedido, TODOS_STATUS, formatarDataHora, formatarMoeda, mensagemDeErro } from "@/lib/delivery";
+import { StatusPedido, TODOS_STATUS, formatarDataHora, formatarMoeda, mensagemDeErro } from "@/lib/delivery";
+import { pedidosQueries } from "@/lib/pedidos/queries";
+import { PedidoResumo } from "@/lib/pedidos/read-models";
 import { useEventosPedidos } from "@/lib/eventos";
 import { useUsuarioId } from "@/lib/sessao";
 import { cn } from "@/lib/utils";
@@ -20,7 +21,7 @@ import React from "react";
 export default function PedidoLista() {
 
   const usuarioId = useUsuarioId();
-  const [pedidos, setPedidos] = React.useState<Pedido[]>([]);
+  const [pedidos, setPedidos] = React.useState<PedidoResumo[]>([]);
   const [carregando, setCarregando] = React.useState<boolean>(true);
   const [erro, setErro] = React.useState<string>('');
 
@@ -30,7 +31,7 @@ export default function PedidoLista() {
   const fetchPedidos = React.useCallback(async () => {
     if (!usuarioId) return;
     try {
-      setPedidos(await pedidosApi.listar());
+      setPedidos(await pedidosQueries.listarResumos());
       setErro('');
     } catch (error) {
       setErro(mensagemDeErro(error));
@@ -128,7 +129,7 @@ export default function PedidoLista() {
                   <p className="truncate text-xs text-muted-foreground">{pedido.endereco}</p>
                 </TableCell>
                 <TableCell className="max-w-64 truncate text-muted-foreground">
-                  {pedido.itens.map((item) => `${item.quantidade}× ${item.nome}`).join(', ')}
+                  {pedido.resumoItens}
                 </TableCell>
                 <TableCell className="text-right font-medium tabular-nums">
                   {formatarMoeda(pedido.total)}

@@ -1,15 +1,11 @@
 import { Global, Inject, Module, OnApplicationShutdown } from '@nestjs/common';
 import { join } from 'path';
 import { UnitOfWork } from '../../application/ports/unit-of-work';
-import { HistoricoRepository } from '../../domain/repositories/historico.repository';
-import { PedidoRepository } from '../../domain/repositories/pedido.repository';
 import { ProdutoRepository } from '../../domain/repositories/produto.repository';
 import { UsuarioRepository } from '../../domain/repositories/usuario.repository';
 import { Database, PgDatabase, PgliteDatabase } from './postgres/database';
 import { migrar } from './postgres/migrator';
 import { PgUnitOfWork } from './postgres/pg-unit-of-work';
-import { PgHistoricoRepository } from './postgres/repositories/pg-historico.repository';
-import { PgPedidoRepository } from './postgres/repositories/pg-pedido.repository';
 import { PgProdutoRepository } from './postgres/repositories/pg-produto.repository';
 import { PgUsuarioRepository } from './postgres/repositories/pg-usuario.repository';
 
@@ -33,17 +29,17 @@ async function abrirBanco(): Promise<Database> {
 // Liga os contratos do domínio às implementações concretas (PostgreSQL).
 // Repositórios injetados direto usam o pool (leituras simples);
 // escritas que precisam de atomicidade passam pelo UnitOfWork.
+// Pedidos e histórico não aparecem aqui: na escrita eles só existem dentro do UnitOfWork
+// (commands) e a leitura tem repositório próprio no módulo de pedidos (queries).
 @Global()
 @Module({
   providers: [
     { provide: Database, useFactory: abrirBanco },
     { provide: ProdutoRepository, useFactory: (db: Database) => new PgProdutoRepository(db), inject: [Database] },
-    { provide: PedidoRepository, useFactory: (db: Database) => new PgPedidoRepository(db), inject: [Database] },
-    { provide: HistoricoRepository, useFactory: (db: Database) => new PgHistoricoRepository(db), inject: [Database] },
     { provide: UsuarioRepository, useFactory: (db: Database) => new PgUsuarioRepository(db), inject: [Database] },
     { provide: UnitOfWork, useFactory: (db: Database) => new PgUnitOfWork(db), inject: [Database] },
   ],
-  exports: [Database, ProdutoRepository, PedidoRepository, HistoricoRepository, UsuarioRepository, UnitOfWork],
+  exports: [Database, ProdutoRepository, UsuarioRepository, UnitOfWork],
 })
 export class DatabaseModule implements OnApplicationShutdown {
   constructor(@Inject(Database) private readonly database: Database) {}

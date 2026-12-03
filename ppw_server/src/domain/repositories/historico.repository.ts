@@ -11,25 +11,9 @@ export interface NovoRegistroHistorico {
   detalhes: Record<string, unknown> | null;
 }
 
-export interface RegistroHistorico extends NovoRegistroHistorico {
-  id: number;
-  autorNome: string;
-  autorPapel: string;
-  criadoEm: Date;
-}
-
-export interface LeadTimeEtapa {
-  status: StatusPedido;
-  pedidos: number;
-  mediaMin: number;
-  maximoMin: number;
-}
-
-// Trilha de auditoria. Só existe "registrar": a tabela é append-only
-// (um trigger no banco recusa UPDATE e DELETE).
+// Trilha de auditoria (lado de escrita). Só existe "registrar": a tabela é append-only
+// (um trigger no banco recusa UPDATE e DELETE). Ler a trilha e calcular o lead time são
+// queries (modules/pedidos/queries), com modelo de leitura próprio.
 export abstract class HistoricoRepository {
   abstract registrar(registro: NovoRegistroHistorico): Promise<void>;
-  abstract listarPorPedido(pedidoId: string): Promise<RegistroHistorico[]>;
-  // Tempo médio que os pedidos passam em cada etapa, calculado a partir da trilha
-  abstract leadTimePorEtapa(): Promise<LeadTimeEtapa[]>;
 }

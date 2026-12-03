@@ -1,5 +1,6 @@
 import { AcoesPedido } from "@/components/modules/delivery/AcoesPedido";
-import { AcaoDisponivel, Pedido, formatarHora, formatarMoeda, tempoDecorrido, tempoParaPrazo } from "@/lib/delivery";
+import { formatarHora, formatarMoeda, tempoDecorrido, tempoParaPrazo } from "@/lib/delivery";
+import { AcaoDisponivel, PedidoComAcoes, PedidoResumo } from "@/lib/pedidos/read-models";
 import { cn } from "@/lib/utils";
 import { Clock, MapPin, Pencil, Phone } from "lucide-react";
 import Link from "next/link";
@@ -7,9 +8,9 @@ import { Button } from "../ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "../ui/card";
 
 interface PedidoCardProps {
-  pedido: Pedido,
+  pedido: PedidoResumo,
   agora: number,
-  onExecutar: (pedido: Pedido, acao: AcaoDisponivel) => void,
+  onExecutar: (pedido: PedidoComAcoes, acao: AcaoDisponivel) => void,
   desabilitado?: boolean,
 }
 

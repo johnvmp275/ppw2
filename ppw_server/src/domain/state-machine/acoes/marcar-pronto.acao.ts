@@ -1,4 +1,4 @@
-import { Pedido } from '../../entities/pedido.entity';
+import { SituacaoPedido, estaAtrasado } from '../../value-objects/situacao-pedido';
 import { AcaoPedido, ContextoTransicao, ResultadoTransicao } from '../acao-pedido';
 
 // EM_PREPARO -> PRONTO_PARA_RETIRADA.
@@ -10,8 +10,8 @@ export class MarcarProntoAcao extends AcaoPedido {
   readonly destino = 'PRONTO_PARA_RETIRADA' as const;
   protected readonly papeis = ['COZINHEIRO', 'GERENTE'] as const;
 
-  exigeJustificativa(pedido: Pedido, agora: Date): boolean {
-    return pedido.estaAtrasado(agora);
+  exigeJustificativa(pedido: SituacaoPedido, agora: Date): boolean {
+    return estaAtrasado(pedido, agora);
   }
 
   protected efeitos({ pedido, agora }: ContextoTransicao): ResultadoTransicao {

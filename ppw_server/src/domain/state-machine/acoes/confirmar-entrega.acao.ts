@@ -1,5 +1,5 @@
-import { Pedido } from '../../entities/pedido.entity';
 import { Usuario } from '../../entities/usuario.entity';
+import { SituacaoPedido } from '../../value-objects/situacao-pedido';
 import { AcaoPedido } from '../acao-pedido';
 
 // EM_ROTA_DE_ENTREGA -> ENTREGUE.
@@ -11,7 +11,7 @@ export class ConfirmarEntregaAcao extends AcaoPedido {
   readonly destino = 'ENTREGUE' as const;
   protected readonly papeis = ['ENTREGADOR', 'GERENTE'] as const;
 
-  podeExecutar(usuario: Usuario, pedido: Pedido): boolean {
+  podeExecutar(usuario: Usuario, pedido: SituacaoPedido): boolean {
     if (!super.podeExecutar(usuario, pedido)) {
       return false;
     }

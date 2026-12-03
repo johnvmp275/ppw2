@@ -1,5 +1,5 @@
-import { Pedido } from '../../../domain/entities/pedido.entity';
-import { ConflitoError, ValidationError } from '../../../domain/errors/domain.error';
+import { Pedido } from '../../../../domain/entities/pedido.entity';
+import { ConflitoError, ValidationError } from '../../../../domain/errors/domain.error';
 
 // Toda escrita em um pedido precisa dizer qual versão o usuário estava vendo.
 export function lerVersao(valor: unknown): number {

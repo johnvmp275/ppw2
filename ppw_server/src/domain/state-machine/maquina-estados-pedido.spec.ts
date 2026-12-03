@@ -175,6 +175,17 @@ describe('Máquina de estados do pedido', () => {
     expect(nomes('ENTREGUE', 'GERENTE')).toEqual([]);
   });
 
+  it('lista as ações a partir de uma linha de leitura, sem reconstruir a entidade (CQRS)', () => {
+    // Formato que o lado de leitura tem em mãos: só status, entregador e prazo
+    const emRota = { status: 'EM_ROTA_DE_ENTREGA' as const, entregadorId: 'e1', prazoPreparoEm: null };
+    expect(maquina.acoesDisponiveis(emRota, usuario('ENTREGADOR', 'e1')).map((a) => a.nome)).toEqual(['CONFIRMAR_ENTREGA']);
+    expect(maquina.acoesDisponiveis(emRota, usuario('ENTREGADOR', 'e2'))).toEqual([]);
+
+    const atrasado = { status: 'EM_PREPARO' as const, entregadorId: null, prazoPreparoEm: new Date('2026-11-12T12:05:00Z') };
+    const pronto = maquina.acoesDisponiveis(atrasado, usuario('COZINHEIRO'), agora).find((a) => a.nome === 'MARCAR_PRONTO');
+    expect(pronto?.exigeJustificativa).toBe(true);
+  });
+
   it('é aberta para extensão: uma ação nova entra sem mudar a máquina (OCP)', async () => {
     class ReabrirAcao extends AcaoPedido {
       readonly nome = 'REABRIR';

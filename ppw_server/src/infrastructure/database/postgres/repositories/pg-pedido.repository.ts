@@ -1,6 +1,6 @@
 import { Pedido } from '../../../../domain/entities/pedido.entity';
 import { ConflitoError } from '../../../../domain/errors/domain.error';
-import { FiltroPedidos, PedidoRepository } from '../../../../domain/repositories/pedido.repository';
+import { PedidoRepository } from '../../../../domain/repositories/pedido.repository';
 import { ItemPedido } from '../../../../domain/value-objects/item-pedido';
 import { StatusPedido } from '../../../../domain/value-objects/status-pedido';
 import { Sql } from '../database';
@@ -68,20 +68,6 @@ function toDomain(row: PedidoRow, itens: ItemRow[]): Pedido {
 
 export class PgPedidoRepository implements PedidoRepository {
   constructor(private readonly sql: Sql) {}
-
-  async findAll(filtro: FiltroPedidos = {}): Promise<Pedido[]> {
-    const { rows } = await this.sql.query<PedidoRow>(
-      `${SELECT_PEDIDO} WHERE ($1::text IS NULL OR status = $1) ORDER BY numero DESC`,
-      [filtro.status ?? null],
-    );
-    return this.comItens(rows);
-  }
-
-  async findById(id: string): Promise<Pedido | null> {
-    if (!ehUuid(id)) return null;
-    const { rows } = await this.sql.query<PedidoRow>(`${SELECT_PEDIDO} WHERE id = $1`, [id]);
-    return (await this.comItens(rows))[0] ?? null;
-  }
 
   // Bloqueio pessimista: outra transação que tentar o mesmo FOR UPDATE espera
   // este COMMIT/ROLLBACK e, quando continuar, já lê a versão nova.
@@ -170,7 +156,7 @@ export class PgPedidoRepository implements PedidoRepository {
     }
   }
 
-  // Busca os itens de TODOS os pedidos em uma consulta só (evita N+1)
+  // Carrega os itens junto com o pedido (o agregado é gravado e lido inteiro)
   private async comItens(rows: PedidoRow[]): Promise<Pedido[]> {
     if (rows.length === 0) return [];
     const { rows: itens } = await this.sql.query<ItemRow>(

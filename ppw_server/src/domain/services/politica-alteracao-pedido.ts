@@ -1,5 +1,5 @@
 import { DadosEntrega, Pedido } from '../entities/pedido.entity';
-import { Usuario } from '../entities/usuario.entity';
+import { Papel, Usuario } from '../entities/usuario.entity';
 import { GuardaTransicaoError, RegraNegocioError } from '../errors/domain.error';
 import { arredondarMoeda, texto } from '../shared/normalizar';
 import { JUSTIFICATIVA_MINIMA } from '../state-machine/acao-pedido';
@@ -8,6 +8,24 @@ import { StatusPedido } from '../value-objects/status-pedido';
 
 // Adicionais e remoções só enquanto a comida não ficou pronta
 export const STATUS_QUE_PERMITEM_ALTERACAO: readonly StatusPedido[] = ['RECEBIDO', 'EM_PREPARO'];
+export const PAPEIS_QUE_ALTERAM: readonly Papel[] = ['ATENDENTE', 'GERENTE'];
+
+// Por que este perfil não pode alterar o pedido agora (null = pode).
+// Versão sem exceção das duas primeiras regras de validar(), para a tela saber se mostra o
+// formulário habilitado. Usada pelo lado de leitura (CQRS); quem garante a regra ao gravar
+// continua sendo validar().
+export type BloqueioAlteracao = 'PERFIL' | 'ETAPA' | null;
+
+export function bloqueioAlteracao(status: StatusPedido, usuario: Usuario): BloqueioAlteracao {
+  if (!usuario.temPapel(...PAPEIS_QUE_ALTERAM)) return 'PERFIL';
+  if (!STATUS_QUE_PERMITEM_ALTERACAO.includes(status)) return 'ETAPA';
+  return null;
+}
+
+// Depois que a cozinha começou, adicionais e remoções precisam de justificativa
+export function alteracaoExigeJustificativa(status: StatusPedido): boolean {
+  return status === 'EM_PREPARO';
+}
 
 export interface MovimentoItem {
   produtoId: string;
@@ -28,7 +46,7 @@ export interface ResultadoAlteracao {
 // Não é uma transição de estado (o status não muda), mas é auditada do mesmo jeito.
 export class PoliticaAlteracaoPedido {
   validar(pedido: Pedido, usuario: Usuario, justificativa: string) {
-    usuario.exigirPapel(['ATENDENTE', 'GERENTE'], 'alterar pedidos');
+    usuario.exigirPapel(PAPEIS_QUE_ALTERAM, 'alterar pedidos');
 
     if (!STATUS_QUE_PERMITEM_ALTERACAO.includes(pedido.status)) {
       throw new RegraNegocioError(
@@ -37,7 +55,7 @@ export class PoliticaAlteracaoPedido {
       );
     }
 
-    if (pedido.status === 'EM_PREPARO' && texto(justificativa).length < JUSTIFICATIVA_MINIMA) {
+    if (alteracaoExigeJustificativa(pedido.status) && texto(justificativa).length < JUSTIFICATIVA_MINIMA) {
       throw new GuardaTransicaoError(
         `O preparo do pedido #${pedido.numero} já começou: informe uma justificativa ` +
           `(mínimo ${JUSTIFICATIVA_MINIMA} caracteres) para a cozinha saber o que mudou`,

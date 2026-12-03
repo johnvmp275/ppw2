@@ -10,16 +10,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { pedidosApi, produtosApi } from "@/lib/api";
+import { produtosApi } from "@/lib/api";
 import {
   ApiError,
   PAPEIS,
-  Pedido,
-  PedidoInput,
   Produto,
   ROTULO_ACAO,
-  RegistroHistorico,
-  STATUS_EDITAVEIS,
   etapaDoStatus,
   formatarDataHora,
   formatarHora,
@@ -27,6 +23,9 @@ import {
   mensagemDeErro,
 } from "@/lib/delivery";
 import { useEventosPedidos } from "@/lib/eventos";
+import { LancarPedido, pedidosCommands } from "@/lib/pedidos/commands";
+import { pedidosQueries } from "@/lib/pedidos/queries";
+import { HistoricoPedido, PedidoDetalhe } from "@/lib/pedidos/read-models";
 import { useUsuarioId } from "@/lib/sessao";
 import { cn } from "@/lib/utils";
 import { ArrowLeft, ExternalLink, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
@@ -59,8 +58,10 @@ export default function PedidoForm({ id }: PedidoFormProps) {
   const editando = Boolean(id);
 
   const [produtos, setProdutos] = React.useState<Produto[]>([]);
-  const [pedido, setPedido] = React.useState<Pedido | null>(null);
-  const [historico, setHistorico] = React.useState<RegistroHistorico[]>([]);
+  // Projeção de leitura da tela (GET /pedidos/:id). Nunca é enviada de volta: os commands
+  // levam só o que cada intenção precisa (itens, versão, justificativa).
+  const [pedido, setPedido] = React.useState<PedidoDetalhe | null>(null);
+  const [historico, setHistorico] = React.useState<HistoricoPedido[]>([]);
 
   const [cliente, setCliente] = React.useState<string>('');
   const [telefone, setTelefone] = React.useState<string>('');
@@ -78,7 +79,7 @@ export default function PedidoForm({ id }: PedidoFormProps) {
   // Chegou aviso (SSE) de que outra pessoa alterou o pedido enquanto este formulário estava sujo
   const [desatualizado, setDesatualizado] = React.useState<boolean>(false);
 
-  function preencher(atual: Pedido) {
+  function preencher(atual: PedidoDetalhe) {
     setPedido(atual);
     setCliente(atual.cliente);
     setTelefone(atual.telefone);
@@ -90,9 +91,10 @@ export default function PedidoForm({ id }: PedidoFormProps) {
     setDesatualizado(false);
   }
 
+  // Queries da tela: detalhe + trilha de auditoria
   const recarregar = React.useCallback(async () => {
     if (!id) return;
-    const [atual, registros] = await Promise.all([pedidosApi.buscar(id), pedidosApi.historico(id)]);
+    const [atual, registros] = await Promise.all([pedidosQueries.buscarDetalhe(id), pedidosQueries.historico(id)]);
     preencher(atual);
     setHistorico(registros);
   }, [id]);
@@ -114,23 +116,36 @@ export default function PedidoForm({ id }: PedidoFormProps) {
     carregar();
   }, [id, usuarioId, recarregar]);
 
+  // Ligado enquanto ESTA tela relê o pedido depois de um command. O command devolve só o id,
+  // então o evento SSE da nossa própria mudança pode chegar antes da releitura: não é "outra pessoa".
+  const relendo = React.useRef(false);
+
+  async function relerDepoisDoCommand() {
+    relendo.current = true;
+    try {
+      await recarregar();
+    } finally {
+      relendo.current = false;
+    }
+  }
+
+  const { executar, dialogo, enviando } = useExecutorAcoes({
+    // O command devolveu só o id: relê a projeção (status, versão, ações e histórico novos)
+    onSucesso: () => { relerDepoisDoCommand().catch(() => undefined); },
+    onFalha: (_p, status) => { if (status === 409) recarregar().catch(() => undefined); },
+  });
+
   // Tempo real: se outra pessoa mexer neste pedido, recarrega (ou avisa, se houver edição não salva)
   useEventosPedidos(id ? `/acompanhamento/${id}/eventos` : '/pedidos/eventos', (evento) => {
     if (!id || !pedido || evento.versao <= pedido.versao) return;
+    // Mudança feita por esta própria tela: a releitura já está a caminho
+    if (enviando || salvando || relendo.current) return;
     if (sujo) {
       setDesatualizado(true);
     } else {
       recarregar().catch(() => undefined);
       toast.info(`O pedido #${pedido.numero} foi atualizado por outra pessoa`);
     }
-  });
-
-  const { executar, dialogo, enviando } = useExecutorAcoes({
-    onSucesso: (atualizado) => {
-      setPedido(atualizado);
-      pedidosApi.historico(atualizado.id).then(setHistorico).catch(() => undefined);
-    },
-    onFalha: (_p, status) => { if (status === 409) recarregar().catch(() => undefined); },
   });
 
   // Mesma regra do servidor: item que já estava no pedido mantém o preço da venda,
@@ -162,7 +177,7 @@ export default function PedidoForm({ id }: PedidoFormProps) {
     setSalvando(true);
     setErro('');
 
-    const dados: PedidoInput = {
+    const dados: LancarPedido = {
       cliente,
       telefone,
       endereco,
@@ -174,14 +189,14 @@ export default function PedidoForm({ id }: PedidoFormProps) {
       if (pedido) {
         // A versão diz ao servidor em cima de qual estado do pedido o usuário decidiu.
         // Se outra pessoa gravou antes, ele responde 409 em vez de sobrescrever.
-        const atualizado = await pedidosApi.atualizar(pedido.id, { ...dados, versao: pedido.versao, justificativa });
-        preencher(atualizado);
-        setHistorico(await pedidosApi.historico(atualizado.id));
-        toast.success(`Pedido #${atualizado.numero} alterado`);
+        await pedidosCommands.alterarItens(pedido.id, { ...dados, versao: pedido.versao, justificativa });
+        await relerDepoisDoCommand();
+        toast.success(`Pedido #${pedido.numero} alterado`);
       } else {
-        const criado = await pedidosApi.criar(dados);
-        toast.success(`Pedido #${criado.numero} enviado para a cozinha`, {
-          action: { label: 'Abrir', onClick: () => window.location.assign(`/pedidos/${criado.id}`) },
+        const { id: novoId } = await pedidosCommands.lancar(dados);
+        const numero = await pedidosQueries.buscarResumo(novoId).then((p) => p.numero).catch(() => null);
+        toast.success(numero ? `Pedido #${numero} enviado para a cozinha` : 'Pedido enviado para a cozinha', {
+          action: { label: 'Abrir', onClick: () => window.location.assign(`/pedidos/${novoId}`) },
         });
         setCliente(''); setTelefone(''); setEndereco(''); setObservacao('');
         setLinhas([novaLinha()]);
@@ -204,8 +219,9 @@ export default function PedidoForm({ id }: PedidoFormProps) {
   const foraDoCardapio = (pedido?.itens ?? []).filter((item) => !produtos.some((p) => p.id === item.produtoId));
 
   const total = linhas.reduce((soma, linha) => soma + precoUnitario(linha.produtoId) * (Number(linha.quantidade) || 0), 0);
-  const podeEditar = !pedido || STATUS_EDITAVEIS.includes(pedido.status);
-  const exigeJustificativa = pedido?.status === 'EM_PREPARO';
+  // Quem decide é o servidor (a projeção já vem com a resposta para o perfil atual)
+  const podeEditar = !pedido || pedido.alteracao.permitida;
+  const exigeJustificativa = !!pedido?.alteracao.exigeJustificativa;
 
   if (carregando) {
     return <main className="container mx-auto px-4 py-8 text-sm text-muted-foreground">Carregando...</main>;
@@ -259,7 +275,9 @@ export default function PedidoForm({ id }: PedidoFormProps) {
               <CardTitle>Cliente e entrega</CardTitle>
               {!podeEditar && (
                 <CardDescription>
-                  O pedido está {etapaDoStatus(pedido!.status).titulo.toLowerCase()} e não pode mais ser alterado.
+                  {pedido!.alteracao.bloqueio === 'PERFIL'
+                    ? 'O seu perfil pode ver o pedido, mas não alterar itens nem dados de entrega.'
+                    : `O pedido está ${etapaDoStatus(pedido!.status).titulo.toLowerCase()} e não pode mais ser alterado.`}
                 </CardDescription>
               )}
             </CardHeader>

@@ -4,34 +4,36 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { pedidosApi } from "@/lib/api";
-import { AcaoDisponivel, ApiError, Pedido, ROTULO_ACAO, mensagemDeErro } from "@/lib/delivery";
+import { ApiError, ROTULO_ACAO, mensagemDeErro } from "@/lib/delivery";
+import { commandDaAcao } from "@/lib/pedidos/commands";
+import { AcaoDisponivel, PedidoComAcoes } from "@/lib/pedidos/read-models";
 import React from "react";
 import { toast } from "sonner";
 
 const JUSTIFICATIVA_MINIMA = 10;
 
 interface Opcoes {
-  // Pedido como o servidor devolveu depois da ação (status e versão novos)
-  onSucesso: (pedido: Pedido) => void;
+  // O command deu certo. Ele devolve só o id: quem chama faz a query para ver o estado novo.
+  onSucesso: (pedidoId: string) => void;
   // Falhou: 409 = alguém mexeu antes (recarregar); 403/422 = regra de negócio
-  onFalha?: (pedido: Pedido, status: number) => void;
+  onFalha?: (pedido: PedidoComAcoes, status: number) => void;
 }
 
-// Executa ações da máquina de estados. Quando a ação exige justificativa, abre um diálogo antes.
-// O front não decide nada: mostra só as ações que o servidor listou e repassa o erro dele.
+// Executa ações da máquina de estados (um command por ação). Quando a ação exige justificativa,
+// abre um diálogo antes. O front não decide nada: mostra só as ações que o servidor listou e
+// repassa o erro dele.
 export function useExecutorAcoes({ onSucesso, onFalha }: Opcoes) {
-  const [pendente, setPendente] = React.useState<{ pedido: Pedido; acao: AcaoDisponivel } | null>(null);
+  const [pendente, setPendente] = React.useState<{ pedido: PedidoComAcoes; acao: AcaoDisponivel } | null>(null);
   const [justificativa, setJustificativa] = React.useState('');
   const [enviando, setEnviando] = React.useState(false);
 
-  async function enviar(pedido: Pedido, acao: AcaoDisponivel, texto?: string) {
+  async function enviar(pedido: PedidoComAcoes, acao: AcaoDisponivel, texto?: string) {
     setEnviando(true);
     try {
-      const atualizado = await pedidosApi.executarAcao(pedido, acao.nome, texto);
+      const { id } = await commandDaAcao(acao.nome)({ pedidoId: pedido.id, versao: pedido.versao, justificativa: texto });
       toast.success(`Pedido #${pedido.numero}: ${(ROTULO_ACAO[acao.nome] ?? acao.rotulo).toLowerCase()}`);
       setPendente(null);
-      onSucesso(atualizado);
+      onSucesso(id);
     } catch (error) {
       const status = error instanceof ApiError ? error.status : 0;
       const mensagem = mensagemDeErro(error);
@@ -50,7 +52,7 @@ export function useExecutorAcoes({ onSucesso, onFalha }: Opcoes) {
     }
   }
 
-  function executar(pedido: Pedido, acao: AcaoDisponivel) {
+  function executar(pedido: PedidoComAcoes, acao: AcaoDisponivel) {
     if (acao.exigeJustificativa) {
       setJustificativa('');
       setPendente({ pedido, acao });

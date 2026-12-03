@@ -1,27 +1,27 @@
-import { DadosEntrega, Pedido } from '../../../domain/entities/pedido.entity';
-import { Usuario } from '../../../domain/entities/usuario.entity';
-import { PublicadorEventos } from '../../ports/publicador-eventos';
-import { UnitOfWork } from '../../ports/unit-of-work';
-import { montarItensPedido } from './montar-itens-pedido';
+import { PublicadorEventos } from '../../../application/ports/publicador-eventos';
+import { UnitOfWork } from '../../../application/ports/unit-of-work';
+import { Pedido } from '../../../domain/entities/pedido.entity';
+import { LancarPedidoCommand } from './lancar-pedido.command';
+import { montarItensPedido } from './shared/montar-itens-pedido';
 
-export interface CreatePedidoInput extends DadosEntrega {
-  itens: unknown;
-}
-
-export class CreatePedidoUseCase {
+// Invariantes: só atendente/gerente lança; cliente, endereço e pelo menos um item são
+// obrigatórios (Pedido.criar); produto precisa estar no cardápio; estoque não pode ficar negativo.
+// Retorna só o id do pedido criado.
+export class LancarPedidoHandler {
   constructor(
     private readonly uow: UnitOfWork,
     private readonly publicador: PublicadorEventos,
   ) {}
 
-  async execute(input: CreatePedidoInput, usuario: Usuario): Promise<Pedido> {
+  async execute(command: LancarPedidoCommand): Promise<string> {
+    const usuario = command.autor;
     usuario.exigirPapel(['ATENDENTE', 'GERENTE'], 'lançar pedidos');
 
     // Uma transação: se faltar estoque de qualquer item, nada é gravado (nem o pedido,
     // nem as baixas dos itens anteriores, nem o histórico).
     const pedido = await this.uow.executar(async (repos) => {
-      const itens = await montarItensPedido(input.itens, repos.produtos);
-      const pedido = Pedido.criar(input, itens, usuario.id);
+      const itens = await montarItensPedido(command.itens, repos.produtos);
+      const pedido = Pedido.criar(command, itens, usuario.id);
       await repos.pedidos.create(pedido);
 
       // Ordem fixa por produtoId: duas vendas simultâneas travam as linhas de produto
@@ -57,6 +57,6 @@ export class CreatePedidoUseCase {
       acao: 'CRIAR',
       ocorridoEm: new Date().toISOString(),
     });
-    return pedido;
+    return pedido.id;
   }
 }

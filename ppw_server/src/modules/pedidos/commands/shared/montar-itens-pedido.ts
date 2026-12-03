@@ -1,6 +1,6 @@
-import { ValidationError } from '../../../domain/errors/domain.error';
-import { ProdutoRepository } from '../../../domain/repositories/produto.repository';
-import { ItemPedido } from '../../../domain/value-objects/item-pedido';
+import { ValidationError } from '../../../../domain/errors/domain.error';
+import { ProdutoRepository } from '../../../../domain/repositories/produto.repository';
+import { ItemPedido } from '../../../../domain/value-objects/item-pedido';
 
 export interface ItemPedidoInput {
   produtoId: string;

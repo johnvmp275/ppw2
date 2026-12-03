@@ -131,6 +131,29 @@ porque dentro do container `localhost` é o próprio container. Subiu os dois e 
    - A tag `cenario` ficava grudada no escopo do navegador e aparecia no erro seguinte. Agora ela é limpa depois
      de cada envio (`src/lib/monitoramento.ts`).
 
+## Prompt 9: refatoração CQRS do módulo principal (real, 03/12/2026)
+
+O aluno colou o enunciado da atividade (separar Commands e Queries no módulo principal, eliminar os serviços
+genéricos, desacoplar o modelo de escrita do de leitura e fazer o Next.js consumir contratos separados).
+
+**O que a IA fez** (branch `refactor/cqrs`; detalhes no README, seção 9):
+1. Criou `ppw_server/src/modules/pedidos/` com `commands/`, `queries/`, `dtos/`, `controllers/` e `infra/`.
+   A rota genérica `/acoes/:acao` virou 6 commands com nome de intenção (`IniciarPreparoCommand`,
+   `CancelarPedidoCommand`...), com os passos comuns num `TransicaoPedidoHandler` (Template Method).
+2. Commands passaram a devolver só `{ id }`. Queries usam um repositório de leitura próprio, só com `SELECT`,
+   que devolve projeções por tela (resumo do kanban, detalhe, histórico, acompanhamento, lead time).
+3. Para os botões de ação não exigirem a entidade inteira, a máquina de estados passou a aceitar uma
+   `SituacaoPedido` (status, entregador, prazo). Assim a regra continua só no domínio.
+4. Removeu os 7 casos de uso antigos de pedidos, o `PedidoPresenter`, os controllers antigos e os métodos de
+   leitura dos repositórios de escrita. No front, trocou `pedidosApi` por `lib/pedidos/queries.ts` e
+   `lib/pedidos/commands.ts`, e tirou a regra `STATUS_EDITAVEIS` duplicada.
+5. Testes: os 12 e2e foram adaptados (command → query) e entraram 2 novos (queries sem efeito colateral e
+   formato das projeções), mais 1 teste de domínio. Resultado no PGlite: 12/12 domínio e 14/14 e2e. Não foi
+   rodado no PostgreSQL do laboratório.
+6. Cuidado que apareceu na refatoração: como o command não devolve mais o pedido, a tela do pedido podia receber
+   o evento SSE da própria mudança antes de reler e avisar "atualizado por outra pessoa". A tela agora ignora o
+   evento enquanto ela mesma está enviando ou relendo.
+
 ---
 
 ## Resumo das refatorações
@@ -145,7 +168,8 @@ porque dentro do container `localhost` é o próprio container. Subiu os dois e 
 | Sem controle de concorrência | `FOR UPDATE` + versão (409) + `UPDATE` atômico de estoque + ordem fixa de locks |
 | Polling de 5 s | Server-Sent Events, publicados só após o commit |
 | Sem prazo | SLA por pedido, guarda de atraso e lead time por etapa (`LEAD()`) |
-| 2 testes unitários em memória | 11 testes de domínio + 12 e2e em PostgreSQL real (PGlite) |
+| 2 testes unitários em memória | 12 testes de domínio + 14 e2e em PostgreSQL real (PGlite) |
+| Casos de uso que devolviam a entidade inteira para todas as telas | CQRS: commands por intenção que devolvem só o id, queries com projeções por tela |
 
 ## O que o aluno precisa revisar antes da defesa
 - [x] Testar com a `DATABASE_URL` do laboratório (feito no Prompt 5).

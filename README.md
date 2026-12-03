@@ -14,10 +14,10 @@ estados, com permissão por papel (RBAC), guardas de transição e trilha de aud
 
 | Parte | Tecnologia |
 |---|---|
-| API (`ppw_server`) | NestJS 11 · Clean Architecture (domínio / aplicação / infraestrutura) |
+| API (`ppw_server`) | NestJS 11 · Clean Architecture (domínio / aplicação / infraestrutura) · módulo de pedidos em **CQRS** ([seção 9](#9-cqrs-no-módulo-de-pedidos)) |
 | Banco | PostgreSQL (servidor do laboratório, Docker ou **PGlite**, um PostgreSQL embutido no Node) · SQL puro com `pg` |
 | Front (`ppw_client`) | Next.js 16 · React 19 · Tailwind · Server-Sent Events |
-| Testes | Jest: 11 testes de domínio + 12 testes e2e em PostgreSQL em memória |
+| Testes | Jest: 12 testes de domínio + 14 testes e2e em PostgreSQL em memória |
 
 ---
 
@@ -106,7 +106,8 @@ passado um schema descartável (o nome precisa terminar em `_teste`, porque ele 
 TEST_DATABASE_URL="postgresql://USUARIO:SENHA@10.102.55.11:5432/postgres?schema=SEU_RA_teste" npm run test:e2e
 ```
 
-Resultado em 12/11/2026 no servidor do laboratório (PostgreSQL 18.3): **12/12 passando**.
+Resultado em 12/11/2026 no servidor do laboratório (PostgreSQL 18.3): **12/12 passando** (antes do CQRS). Depois da
+refatoração CQRS (03/12/2026) a suíte tem 14 testes e foi rodada só no PGlite: **14/14 passando**.
 
 Para zerar o banco de desenvolvimento (a trilha de auditoria não deixa apagar pedidos), apague o schema
 inteiro (`DROP SCHEMA seu_ra CASCADE;`). Na próxima subida, a API recria tabelas e seed.
@@ -317,22 +318,28 @@ ppw_server/src
 │   └── repositories/           contratos (classes abstratas)
 ├── application/
 │   ├── ports/                  UnitOfWork (transação), PublicadorEventos (Observer)
-│   └── use-cases/              um caso de uso por operação
+│   └── use-cases/produtos/     um caso de uso por operação do cardápio
+├── modules/pedidos/            módulo principal, em CQRS (seção 9)
+│   ├── commands/               escrita: um command + handler por intenção de negócio
+│   ├── queries/                leitura: uma query + handler por tela
+│   ├── dtos/                   read models (projeções) devolvidos pelas queries
+│   ├── controllers/            PedidosCommandsController, PedidosQueriesController, Acompanhamento
+│   └── infra/                  SQL do modelo de leitura
 └── infrastructure/
-    ├── database/postgres/      SQL, Unit of Work, migrações, PGlite/pg
+    ├── database/postgres/      SQL de escrita, Unit of Work, migrações, PGlite/pg
     ├── events/                 barramento RxJS (Observer)
-    └── http/                   controllers, guard de perfil, filtro de erros, presenters
+    └── http/                   guard de perfil, filtro de erros, produtos/usuários
 ```
 
 - **OCP:** `MaquinaEstadosPedido` não tem `if/switch` por ação. Ela procura a ação pelo nome e delega. Uma
   ação nova (ex.: "reabrir pedido") é uma classe nova registrada em `criarMaquinaEstadosPedido()`. O teste
   "é aberta para extensão" prova isso.
-- **SRP:** cada ação conhece só a própria regra; a máquina só despacha; o caso de uso só orquestra a
-  transação; o repositório só faz SQL; o presenter só formata JSON.
+- **SRP:** cada ação conhece só a própria regra; a máquina só despacha; o command handler só orquestra a
+  transação; o repositório só faz SQL; o query handler só monta a projeção de leitura.
 - **LSP:** `AcaoPedido.validar()` e `aplicar()` têm ordem fixa (origem → permissão → justificativa → guarda →
   efeitos). As subclasses só preenchem ganchos e nunca enfraquecem as verificações, então qualquer ação pode
   substituir outra na máquina.
-- **DIP:** casos de uso dependem de `UnitOfWork`/`PedidoRepository` (abstrações). Trocar PGlite por
+- **DIP:** handlers dependem de `UnitOfWork`/`PedidoLeituraRepository` (abstrações). Trocar PGlite por
   PostgreSQL não mexe no domínio.
 
 ### Fluxo de uma requisição (exemplo para a defesa)
@@ -340,7 +347,7 @@ ppw_server/src
 `POST /pedidos/:id/acoes/cancelar` com `{ "versao": 2, "justificativa": "Cliente desistiu" }` e `X-Usuario-Id` do gerente:
 
 1. `AutenticacaoGuard`: `SELECT id, nome, papel, ativo FROM usuarios WHERE id = $1`. O papel vem do banco.
-2. `PedidosController.acao` → `ExecutarAcaoPedidoUseCase.execute`
+2. `PedidosCommandsController.cancelar` monta um `CancelarPedidoCommand` → `CancelarPedidoHandler.execute`
 3. `BEGIN`
 4. `SELECT ... FROM pedidos WHERE id = $1 FOR UPDATE` + `SELECT * FROM itens_pedido WHERE pedido_id = ANY($1)`
 5. versão do banco ≠ 2 → **409** (`ROLLBACK`)
@@ -350,7 +357,8 @@ ppw_server/src
 9. `UPDATE pedidos SET ..., versao = versao + 1 WHERE id = $1 AND versao = $2`. Se 0 linhas, **409**
 10. `DELETE/INSERT itens_pedido` + `INSERT INTO pedido_historico (...)`
 11. `COMMIT` → `PublicadorEventos.publicar(...)` → SSE para a cozinha e o cliente
-12. `PedidoPresenter` devolve o pedido com `versao: 3` e as novas `acoesDisponiveis`
+12. O command responde só `{ "id": "..." }`. A tela então faz a query `GET /pedidos/:id`, que devolve o pedido com
+    `versao: 3` e as novas `acoesDisponiveis` (seção 9)
 
 ### Parâmetros fáceis de alterar ao vivo
 
@@ -373,11 +381,11 @@ ppw_server/src
 | GET | `/produtos` · `/produtos/:id` | Cardápio (público) |
 | POST / PUT / DELETE | `/produtos[/:id]` | Gerente: cadastrar, alterar, tirar do cardápio |
 | POST | `/produtos/:id/estoque` | Gerente: ajuste relativo `{ delta, motivo }` |
-| GET | `/pedidos?status=` | Lista com `acoesDisponiveis` do perfil |
-| GET | `/pedidos/:id` · `/pedidos/:id/historico` | Detalhe e trilha de auditoria |
-| POST | `/pedidos` | Lançar pedido (atendente/gerente) |
-| PUT | `/pedidos/:id` | Adicionais/remoções `{ ..., itens, versao, justificativa? }`. **Não aceita `status`** |
-| POST | `/pedidos/:id/acoes/:acao` | `iniciar-preparo`, `marcar-pronto`, `devolver-ao-preparo`, `despachar`, `confirmar-entrega`, `cancelar` · corpo `{ versao, justificativa? }` |
+| GET (query) | `/pedidos?status=` | Resumos para kanban/lista, com `acoesDisponiveis` do perfil |
+| GET (query) | `/pedidos/:id` · `/pedidos/:id/resumo` · `/pedidos/:id/historico` | Tela do pedido, um card do kanban e trilha de auditoria |
+| POST (command) | `/pedidos` | Lançar pedido (atendente/gerente) → `{ id }` |
+| PUT (command) | `/pedidos/:id` | Adicionais/remoções `{ ..., itens, versao, justificativa? }` → `{ id }`. **Não aceita `status`** |
+| POST (command) | `/pedidos/:id/acoes/<ação>` | `iniciar-preparo`, `marcar-pronto`, `devolver-ao-preparo`, `despachar`, `confirmar-entrega`, `cancelar` · corpo `{ versao, justificativa? }` → `{ id }` |
 | GET | `/pedidos/maquina-estados` | Tabela de transições e papéis |
 | GET | `/pedidos/metricas/lead-time` | Tempo médio por etapa |
 | GET (SSE) | `/pedidos/eventos` | Eventos de todos os pedidos |
@@ -519,3 +527,179 @@ navegador tem a mensagem genérica que o Next mostra ao usuário em produção. 
 
 Os prints ficam em [docs/evidencias/](docs/evidencias/): o `error.tsx` em ação, o `global-error.tsx` e o painel
 do GlitchTip com a lista de erros, o stack trace e os metadados.
+
+---
+
+## 9. CQRS no módulo de pedidos
+
+O módulo principal (pedidos) foi refatorado para **CQRS** (Command Query Responsibility Segregation): o que
+**muda** um pedido e o que **lê** um pedido passaram a ser caminhos separados, com contratos, repositórios e
+modelos diferentes. Antes, os mesmos casos de uso devolviam a entidade `Pedido` inteira e um presenter a
+transformava em JSON para todas as telas.
+
+### 9.1 Como o módulo foi dividido
+
+```
+ppw_server/src/modules/pedidos/
+├── commands/                                   ESCRITA
+│   ├── lancar-pedido.command.ts / .handler.ts         POST /pedidos
+│   ├── alterar-itens-pedido.command.ts / .handler.ts  PUT  /pedidos/:id
+│   ├── iniciar-preparo.command.ts / .handler.ts       POST /pedidos/:id/acoes/iniciar-preparo
+│   ├── marcar-pronto.command.ts / .handler.ts         .../marcar-pronto
+│   ├── devolver-ao-preparo.command.ts / .handler.ts   .../devolver-ao-preparo
+│   ├── despachar-pedido.command.ts / .handler.ts      .../despachar
+│   ├── confirmar-entrega.command.ts / .handler.ts     .../confirmar-entrega
+│   ├── cancelar-pedido.command.ts / .handler.ts       .../cancelar
+│   └── shared/   TransicaoPedidoHandler (passos comuns das 6 ações), versão, montagem dos itens
+├── queries/                                    LEITURA
+│   ├── list-pedidos-summary.query.ts / .handler.ts    GET /pedidos           (kanban e lista)
+│   ├── get-pedido-resumo-by-id.query.ts / .handler.ts GET /pedidos/:id/resumo (um card)
+│   ├── get-pedido-by-id.query.ts / .handler.ts        GET /pedidos/:id       (tela do pedido)
+│   ├── get-historico-pedido.query.ts / .handler.ts    GET /pedidos/:id/historico
+│   ├── get-acompanhamento-pedido.query.ts / .handler.ts GET /acompanhamento/:id (cliente)
+│   ├── get-lead-time-por-etapa.query.ts / .handler.ts GET /pedidos/metricas/lead-time
+│   ├── list-transicoes-pedido.query.ts / .handler.ts  GET /pedidos/maquina-estados
+│   └── shared/   PedidoLeituraRepository (contrato do modelo de leitura)
+├── dtos/         pedido-resumo-read.dto.ts, pedido-detalhe-read.dto.ts, historico-pedido-read.dto.ts,
+│                 acompanhamento-pedido-read.dto.ts, lead-time-etapa-read.dto.ts, ...
+├── controllers/  pedidos-commands.controller.ts (só POST/PUT) · pedidos-queries.controller.ts (só GET + SSE)
+│                 · acompanhamento.controller.ts (só GET + SSE)
+├── infra/        pg-pedido-leitura.repository.ts (SQL de leitura)
+└── pedidos.module.ts
+```
+
+**Commands (escrita)**
+
+- O nome diz a **intenção de negócio**: `IniciarPreparoCommand`, `CancelarPedidoCommand`,
+  `DespacharPedidoCommand`... Não existe `UpdatePedidoCommand` nem "mudar status": a rota genérica
+  `/acoes/:acao` virou uma rota e um command por ação. Ação inexistente agora é **404** (não tem rota).
+- O handler valida as invariantes (papel, etapa de origem, versão, justificativa, estoque, limite de entregas)
+  usando o domínio que já existia (máquina de estados, `PoliticaAlteracaoPedido`) e grava tudo numa transação
+  do `UnitOfWork`. Depois do `COMMIT` ele publica o evento SSE.
+- **Retorno: só o id** (`{ "id": "..." }`). Quem precisa do estado novo faz a query.
+- As 6 ações têm os mesmos passos (travar, conferir versão, executar a ação, devolver estoque, gravar, auditar).
+  Eles ficam uma vez só em `TransicaoPedidoHandler` (Template Method); cada handler concreto só diz qual ação
+  executa.
+
+**Queries (leitura)**
+
+- Não têm efeito colateral: só `SELECT`, sem transação, sem `FOR UPDATE`, sem evento e sem validação de regra de
+  escrita. Um teste e2e prova isso: roda todas as queries com os 4 perfis e confere que o banco (pedidos,
+  histórico, estoque, movimentações) ficou idêntico e que nenhum evento foi publicado.
+- Usam um repositório próprio, `PedidoLeituraRepository`, que **não reconstrói a entidade**: o SQL já devolve o
+  formato da tela, com joins e agregações resolvidos no banco (nome do entregador e de quem lançou, total,
+  quantidade de itens, texto `"2× Marmita, 1× Refrigerante"`, linha do tempo do cliente, lead time).
+- Cada tela tem a sua projeção (Read DTO): o **resumo** do kanban não traz preço unitário nem flags de estoque; o
+  **detalhe** traz tudo o que o formulário precisa e diz se ele pode ser usado (`alteracao.permitida` e o motivo do
+  bloqueio: `PERFIL` ou `ETAPA`); o **acompanhamento** do cliente nem lê telefone e endereço do banco.
+- O que depende de quem lê (botões `acoesDisponiveis`) ou de quando lê (`atrasado`) é calculado pelo handler com
+  funções **puras** do domínio. Para isso a máquina de estados passou a aceitar uma `SituacaoPedido`
+  (`status`, `entregadorId`, `prazoPreparoEm`) em vez da entidade inteira: a entidade e a linha de leitura
+  satisfazem essa interface, e a regra continua num lugar só.
+
+**Escrita e leitura não compartilham repositório.** `PedidoRepository` e `HistoricoRepository` perderam os
+métodos de leitura (`findAll`, `findById`, `listarPorPedido`, `leadTimePorEtapa`) e só existem dentro do
+`UnitOfWork`. Os dois lados usam o mesmo banco (não há réplica nem projeção assíncrona), então a leitura logo
+depois de um command já enxerga o que foi gravado.
+
+**Código legado removido:** `application/use-cases/pedidos/*` (7 casos de uso), `PedidosController` e
+`AcompanhamentoController` antigos, `PedidoPresenter` e `dtos/pedido.dto.ts`. No front, `pedidosApi`,
+`acompanhamentoApi`, o tipo único `Pedido` e a constante `STATUS_EDITAVEIS` (que repetia a regra do servidor).
+
+**Frontend (Next.js).** O front consome contratos separados:
+
+| Arquivo | Conteúdo |
+|---|---|
+| `ppw_client/src/lib/pedidos/read-models.ts` | Tipos das projeções: `PedidoResumo`, `PedidoDetalhe`, `HistoricoPedido`, `Acompanhamento`, `LeadTimeEtapa` |
+| `ppw_client/src/lib/pedidos/queries.ts` | `pedidosQueries`: só GET |
+| `ppw_client/src/lib/pedidos/commands.ts` | `pedidosCommands`: `lancar`, `alterarItens`, `iniciarPreparo`, `cancelar`... todos devolvem `IdDoRecurso` |
+
+O kanban e a lista usam `PedidoResumo`; a tela do pedido usa `PedidoDetalhe`. Depois de um command, a tela
+refaz a query (o kanban busca só o card que mudou em `/pedidos/:id/resumo`).
+
+### 9.2 Caminho de um Command
+
+Exemplo: o gerente cancela um pedido que está em preparo.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Gerente (Next.js)
+    participant FC as pedidosCommands.cancelar
+    participant CC as PedidosCommandsController
+    participant H as CancelarPedidoHandler<br/>(TransicaoPedidoHandler)
+    participant M as MaquinaEstadosPedido<br/>+ CancelarAcao
+    participant UOW as UnitOfWork
+    participant DB as PostgreSQL
+    participant EV as PublicadorEventos (SSE)
+
+    U->>FC: clica em "Cancelar pedido" + justificativa
+    FC->>CC: POST /pedidos/:id/acoes/cancelar { versao, justificativa }
+    CC->>H: execute(new CancelarPedidoCommand(id, versao, autor, justificativa))
+    H->>UOW: executar(...)
+    UOW->>DB: BEGIN
+    H->>DB: SELECT ... FROM pedidos WHERE id = $1 FOR UPDATE
+    H->>H: garantirVersao (409 se mudou)
+    H->>M: executar('CANCELAR', ctx)
+    M-->>H: valida origem/papel/justificativa, calcula devoluções e perda
+    H->>DB: UPDATE produtos (devolve estoque) + INSERT movimentacoes_estoque
+    H->>DB: UPDATE pedidos ... WHERE versao = $2
+    H->>DB: INSERT pedido_historico
+    UOW->>DB: COMMIT
+    H->>EV: publicar(PEDIDO_TRANSICIONADO)
+    H-->>CC: id
+    CC-->>FC: 200 { "id": "..." }
+    FC-->>U: toast + dispara a query da tela
+```
+
+### 9.3 Caminho de uma Query
+
+Exemplo: a cozinha abre o kanban.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Cozinheiro (Next.js)
+    participant FQ as pedidosQueries.listarResumos
+    participant QC as PedidosQueriesController
+    participant H as ListPedidosSummaryHandler
+    participant R as PedidoLeituraRepository<br/>(PgPedidoLeituraRepository)
+    participant DB as PostgreSQL
+    participant M as MaquinaEstadosPedido<br/>(funções puras)
+
+    U->>FQ: abre /cozinha
+    FQ->>QC: GET /pedidos
+    QC->>H: execute(new ListPedidosSummaryQuery(leitor))
+    H->>R: listarResumos({})
+    R->>DB: SELECT pedidos + JOIN usuarios + itens agregados<br/>(sum, string_agg, json_agg) — sem transação, sem lock
+    DB-->>R: linhas já no formato da tela
+    R-->>H: ProjecaoPedidoResumo[]
+    H->>M: acoesDisponiveis(situação, leitor) e estaAtrasado(situação)
+    H-->>QC: PedidoResumoReadDto[]
+    QC-->>FQ: 200 [ { resumoItens, entregadorNome, acoesDisponiveis, ... } ]
+    FQ-->>U: desenha os cards
+```
+
+### 9.4 Visão geral
+
+```mermaid
+flowchart LR
+    subgraph Front["Next.js (ppw_client)"]
+        T[Telas] -->|intenção| C[lib/pedidos/commands.ts]
+        T -->|leitura| Q[lib/pedidos/queries.ts]
+    end
+    C -->|POST / PUT| CC[PedidosCommandsController]
+    Q -->|GET| QC[PedidosQueriesController]
+    CC --> CH[Command handlers]
+    CH --> D[Domínio: Pedido, máquina de estados, políticas]
+    CH --> UOW[UnitOfWork<br/>PedidoRepository · HistoricoRepository · Estoque]
+    UOW -->|BEGIN / FOR UPDATE / COMMIT| DB[(PostgreSQL)]
+    CH -->|após o COMMIT| EV[SSE]
+    EV -.->|"pedido X mudou"| T
+    QC --> QH[Query handlers]
+    QH --> LR[PedidoLeituraRepository]
+    LR -->|SELECT com joins| DB
+    QH -.->|funções puras| D
+    CH -->|"{ id }"| CC
+    QH -->|Read DTO| QC
+```

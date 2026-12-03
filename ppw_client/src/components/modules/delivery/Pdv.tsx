@@ -4,7 +4,9 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { pedidosApi, produtosApi } from "@/lib/api";
+import { produtosApi } from "@/lib/api";
+import { pedidosCommands } from "@/lib/pedidos/commands";
+import { pedidosQueries } from "@/lib/pedidos/queries";
 import { Produto, formatarMoeda, mensagemDeErro } from "@/lib/delivery";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -80,15 +82,18 @@ export default function Pdv() {
 
     setStatus('loading');
     try {
-      const pedido = await pedidosApi.criar({
+      // Command: devolve só o id
+      const { id } = await pedidosCommands.lancar({
         cliente,
         telefone,
         endereco,
         observacao,
         itens: carrinho.map((item) => ({ produtoId: item.produto.id, quantidade: item.quantidade })),
       });
+      // Query: o número do pedido (vem da SEQUENCE do banco) para o atendente avisar o cliente
+      const numero = await pedidosQueries.buscarResumo(id).then((p) => p.numero).catch(() => null);
 
-      toast.success(`Pedido #${pedido.numero} enviado para a cozinha`, {
+      toast.success(numero ? `Pedido #${numero} enviado para a cozinha` : 'Pedido enviado para a cozinha', {
         action: { label: 'Ver na cozinha', onClick: () => router.push('/cozinha') },
       });
       setStatus('idle');

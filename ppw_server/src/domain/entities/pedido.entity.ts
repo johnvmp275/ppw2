@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { ValidationError } from '../errors/domain.error';
 import { arredondarMoeda, texto } from '../shared/normalizar';
 import { ItemPedido } from '../value-objects/item-pedido';
+import { SituacaoPedido, estaAtrasado } from '../value-objects/situacao-pedido';
 import { StatusPedido } from '../value-objects/status-pedido';
 
 // Dados de quem recebe o pedido, informados no PDV ou no formulário de edição
@@ -37,7 +38,7 @@ export interface PedidoProps {
 // Raiz do agregado Pedido.
 // Repare que não existe um "setStatus" público para formulários: o status só muda
 // por aplicarTransicao(), chamado pelas ações da máquina de estados.
-export class Pedido {
+export class Pedido implements SituacaoPedido {
   private constructor(
     readonly id: string,
     private props: PedidoProps,
@@ -108,7 +109,7 @@ export class Pedido {
 
   // SLA estourado: o preparo começou e o prazo passou sem o pedido ficar pronto
   estaAtrasado(agora = new Date()): boolean {
-    return this.props.status === 'EM_PREPARO' && !!this.props.prazoPreparoEm && agora > this.props.prazoPreparoEm;
+    return estaAtrasado(this, agora);
   }
 
   // Maior tempo de preparo entre os itens: os pratos são feitos em paralelo
